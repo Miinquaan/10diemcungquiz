@@ -672,31 +672,99 @@ function renderTheoryCreateForm() {
   });
 }
 
+const THEORY_MIN_CHARS = 100;
+const THEORY_MAX_CHARS = 40000;
+const THEORY_MAX_BYTES = 10 * 1024 * 1024;
+
+// Đọc văn bản có giữ xuống dòng và trả về cảnh báo chất lượng.
 async function readTheoryText(file) {
-  if (!file || file.size > 10 * 1024 * 1024) throw new Error("Chọn tệp .docx hoặc .pdf không quá 10 MB.");
-  if (/\.docx$/i.test(file.name)) {
-    if (!window.JSZip) throw new Error("Không tải được bộ đọc Word.");
-    const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
-    const source = zip.file("word/document.xml");
-    if (!source) throw new Error("Tệp Word không hợp lệ.");
-    const xml = new DOMParser().parseFromString(await source.async("text"), "application/xml");
-    if (xml.querySelector("parsererror")) throw new Error("Không đọc được tệp Word.");
-    const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    return Array.from(xml.getElementsByTagNameNS(ns, "p")).map(cellText).filter(Boolean).join("\n");
+  if (!file) throw new Error("Hãy chọn tệp đề cương.");
+  if (file.size > THEORY_MAX_BYTES) throw new Error("Tệp quá lớn. Hãy chọn tệp không quá 10 MB.");
+  let raw = "";
+  if (/\.docx$/i.test(file.name)) raw = await readDocxParagraphs(file);
+  else if (/\.pdf$/i.test(file.name)) raw = await readPdfLines(file);
+  else if (/\.(txt|md)$/i.test(file.name)) raw = await file.text();
+  else if (/\.doc$/i.test(file.name)) throw new Error("Tệp .doc cũ chưa được hỗ trợ. Hãy lưu lại thành .docx.");
+  else throw new Error("Chỉ nhận .docx, .pdf, .txt hoặc .md.");
+  return cleanTheoryText(raw);
+}
+
+async function readDocxParagraphs(file) {
+  if (!window.JSZip) throw new Error("Không tải được bộ đọc Word. Kiểm tra kết nối mạng rồi tải lại trang.");
+  let zip;
+  try { zip = await window.JSZip.loadAsync(await file.arrayBuffer()); }
+  catch { throw new Error("Tệp Word bị hỏng hoặc không phải .docx hợp lệ."); }
+  const source = zip.file("word/document.xml");
+  if (!source) throw new Error("Tệp Word không có nội dung.");
+  const xml = new DOMParser().parseFromString(await source.async("text"), "application/xml");
+  if (xml.querySelector("parsererror")) throw new Error("Không đọc được tệp Word.");
+  const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  return Array.from(xml.getElementsByTagNameNS(ns, "p")).map(cellText).filter(Boolean).join("\n");
+}
+
+async function readPdfLines(file) {
+  if (!window.pdfjsLib) throw new Error("Không tải được bộ đọc PDF. Kiểm tra kết nối mạng rồi tải lại trang.");
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  let pdf;
+  try { pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; }
+  catch { throw new Error("Không mở được PDF. Tệp có thể bị hỏng hoặc có mật khẩu."); }
+  const lines = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const content = await page.getTextContent();
+    // Gom theo dòng (cùng toạ độ y), sắp theo x để giữ thứ tự đọc.
+    const rows = new Map();
+    content.items.filter(item => item.str && item.str.trim()).forEach(item => {
+      const y = Math.round(item.transform[5] / 2) * 2;
+      if (!rows.has(y)) rows.set(y, []);
+      rows.get(y).push(item);
+    });
+    [...rows.entries()].sort((a, b) => b[0] - a[0]).forEach(([, items]) => {
+      lines.push(items.sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str).join(" "));
+    });
+    lines.push("");
   }
-  if (/\.pdf$/i.test(file.name)) {
-    if (!window.pdfjsLib) throw new Error("Không tải được bộ đọc PDF.");
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-    const pages = [];
-    for (let n = 1; n <= pdf.numPages; n++) {
-      const page = await pdf.getPage(n);
-      const content = await page.getTextContent();
-      pages.push(content.items.map(item => item.str || "").join(" "));
-    }
-    return pages.join("\n");
+  return lines.join("\n");
+}
+
+// Chuẩn hoá và kiểm tra chất lượng văn bản trước khi gửi đi.
+function cleanTheoryText(raw) {
+  const text = raw.normalize("NFC")
+    .replace(/\r/g, "")
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const letters = (text.match(/\p{L}/gu) || []).length;
+  if (text.length < THEORY_MIN_CHARS || letters < THEORY_MIN_CHARS * 0.5) {
+    throw new Error("Không đủ chữ để tạo quiz. Nếu là PDF scan hoặc ảnh, hãy dùng bản có chữ (có thể copy được).");
   }
-  throw new Error("Hãy chọn tệp .docx hoặc .pdf; tệp .doc cần lưu lại thành .docx.");
+  if (text.length > THEORY_MAX_CHARS) {
+    throw new Error(`Đề cương quá dài (${text.length.toLocaleString("vi")} ký tự). Hãy tách thành phần nhỏ hơn, tối đa ${THEORY_MAX_CHARS.toLocaleString("vi")} ký tự.`);
+  }
+  return text;
+}
+
+const THEORY_ERROR_TEXT = {
+  unauthorized: "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.",
+  not_configured: "Dịch vụ AI chưa được cấu hình. Hãy liên hệ quản trị viên.",
+  quota_exceeded: "Đã hết lượt tạo quiz hôm nay. Hãy thử lại sau 00:00 UTC.",
+  quota_unavailable: "Dịch vụ hạn mức chưa sẵn sàng. Hãy thử lại sau.",
+  model_rate_limited: "AI đang bận hoặc đã hết hạn mức. Hãy thử lại sau ít phút.",
+  model_error: "AI không xử lý được tài liệu. Hãy thử lại.",
+  model_invalid_output: "AI trả kết quả chưa đúng định dạng. Hãy thử lại.",
+  no_valid_questions: "Không tạo được câu hỏi hợp lệ từ tài liệu này. Hãy thử tài liệu có nhiều nội dung hơn.",
+  bad_input: "Nội dung hoặc số câu không hợp lệ.",
+};
+
+async function explainFunctionError(error) {
+  // supabase-js không luôn đọc được body khi lỗi HTTP; thử cả hai cách.
+  let body = null;
+  try { body = await error.context?.json(); } catch { /* không đọc được body */ }
+  if (!body && error.context?.text) { try { body = JSON.parse(await error.context.text()); } catch { /* bỏ qua */ } }
+  if (body?.error_code && THEORY_ERROR_TEXT[body.error_code]) return THEORY_ERROR_TEXT[body.error_code];
+  if (body?.error) return body.error;
+  if (!navigator.onLine) return "Mất kết nối mạng. Hãy kiểm tra internet rồi thử lại.";
+  return "Không thể kết nối dịch vụ AI. Hãy thử lại sau.";
 }
 
 async function generateTheoryQuiz() {
@@ -711,25 +779,33 @@ async function generateTheoryQuiz() {
   button.disabled = true; save.disabled = true; generatedTheoryQuestions = [];
   document.getElementById("theoryQuestions").replaceChildren();
   try {
-    message.textContent = "Đang đọc đề cương...";
-    const text = (await readTheoryText(file)).trim();
-    if (text.length < 100) throw new Error("Không đủ chữ để tạo quiz. PDF ảnh cần chuyển sang PDF có chữ trước.");
-    if (text.length > 40000) throw new Error("Đề cương quá dài. Hãy chia thành phần ngắn hơn (tối đa 40.000 ký tự).");
-    message.textContent = "Đang tạo câu hỏi, vui lòng chờ...";
-    const { data, error } = await db.functions.invoke("generate-theory-quiz", { body: { text, count, subject: subjectName(), section: selectedSectionTitle } });
-    if (error) {
-      let detail = "Không thể kết nối dịch vụ AI. Kiểm tra cấu hình hoặc hạn mức rồi thử lại.";
-      try { const body = await error.context?.json(); if (body?.error) detail = body.error; } catch { /* network error */ }
-      throw new Error(detail);
-    }
-    if (!Array.isArray(data?.questions) || !data.questions.length) throw new Error(data?.error || "AI chưa tạo được câu hỏi hợp lệ.");
-    generatedTheoryQuestions = data.questions.filter(q => typeof q.prompt === "string" && Array.isArray(q.options) && q.options.length === 4 && q.options.every(o => typeof o === "string") && ["A", "B", "C", "D"].includes(q.answer));
-    if (!generatedTheoryQuestions.length) throw new Error("AI trả về câu hỏi không hợp lệ. Hãy thử lại.");
+    message.textContent = "Bước 1/2: đang đọc đề cương...";
+    const text = await readTheoryText(file);
+    message.textContent = "Bước 2/2: đang tạo câu hỏi, có thể mất vài chục giây...";
+    const { data, error } = await db.functions.invoke("generate-theory-quiz", {
+      body: { text, count, subject: subjectName(), section: selectedSectionTitle },
+    });
+    if (error) throw new Error(await explainFunctionError(error));
+    const questions = Array.isArray(data?.questions) ? data.questions : [];
+    generatedTheoryQuestions = questions.filter(isUsableTheoryQuestion);
+    if (!generatedTheoryQuestions.length) throw new Error("AI chưa tạo được câu hỏi hợp lệ. Hãy thử lại.");
     renderTheoryQuestions();
     save.disabled = false;
-    message.textContent = `Đã tạo ${generatedTheoryQuestions.length} câu. Hãy kiểm tra và chỉnh sửa trước khi lưu.`;
-  } catch (error) { message.textContent = error.message; }
-  finally { button.disabled = false; }
+    const dropped = questions.length - generatedTheoryQuestions.length;
+    message.textContent = `Đã tạo ${generatedTheoryQuestions.length} câu`
+      + (dropped > 0 ? ` (bỏ ${dropped} câu lỗi)` : "")
+      + ". Hãy kiểm tra và chỉnh sửa trước khi lưu.";
+  } catch (error) {
+    message.textContent = error.message || "Có lỗi không xác định. Hãy thử lại.";
+  } finally { button.disabled = false; }
+}
+
+function isUsableTheoryQuestion(q) {
+  return q && typeof q.prompt === "string" && q.prompt.trim()
+    && Array.isArray(q.options) && q.options.length === 4
+    && q.options.every(o => typeof o === "string" && o.trim())
+    && new Set(q.options.map(o => o.trim().toLocaleLowerCase("vi"))).size === 4
+    && ["A", "B", "C", "D"].includes(q.answer);
 }
 
 function renderTheoryQuestions() {
@@ -760,24 +836,46 @@ async function saveTheoryQuiz(event) {
   const message = document.getElementById("theoryMessage");
   const button = document.getElementById("theorySave");
   if (!currentUser || !generatedTheoryQuestions.length) { message.textContent = "Hãy đăng nhập và tạo câu hỏi trước."; return; }
-  if (generatedTheoryQuestions.some(q => !q.prompt.trim() || q.options.length !== 4 || q.options.some(o => !o.trim()) || !["A","B","C","D"].includes(q.answer))) {
-    message.textContent = "Hãy điền đủ câu hỏi, bốn đáp án và đáp án đúng."; return;
+  const invalid = generatedTheoryQuestions.findIndex(q => !isUsableTheoryQuestion(q));
+  if (invalid !== -1) {
+    message.textContent = `Câu ${invalid + 1} chưa đủ nội dung, bốn đáp án khác nhau và đáp án đúng.`;
+    return;
   }
-  if (generatedTheoryQuestions.some(q => new Set(q.options.map(o => o.trim().toLocaleLowerCase("vi"))).size !== 4)) {
-    message.textContent = "Mỗi câu phải có bốn lựa chọn khác nhau."; return;
-  }
+  const title = document.getElementById("theoryTitle").value.trim();
+  if (!title) { message.textContent = "Hãy nhập tên quiz."; return; }
   const scope = document.getElementById("theoryVisibility").value;
   const visibility = scope === "private" ? "private" : "public";
   button.disabled = true;
+  message.textContent = "Đang lưu quiz...";
+  let quizId = null;
   try {
-    const { data: quiz, error } = await db.from("quizzes").insert({ owner_id: currentUser.id, title: document.getElementById("theoryTitle").value.trim(), description: selectedSectionTitle, subject: selectedSubject, class_code: selectedGrade, section_id: selectedSectionId, visibility, share_scope: scope === "shared" ? "shared" : "class", status: visibility === "private" ? "private" : "published", question_count: generatedTheoryQuestions.length, question_types: ["multiple_choice"] }).select("id").single();
+    const { data: quiz, error } = await db.from("quizzes").insert({
+      owner_id: currentUser.id, title, description: selectedSectionTitle,
+      subject: selectedSubject, class_code: selectedGrade, section_id: selectedSectionId,
+      visibility, share_scope: scope === "shared" ? "shared" : "class",
+      status: visibility === "private" ? "private" : "published",
+      question_count: generatedTheoryQuestions.length, question_types: ["multiple_choice"],
+    }).select("id").single();
     if (error) throw error;
-    const rows = generatedTheoryQuestions.map((q, i) => ({ quiz_id: quiz.id, question_type: "multiple_choice", prompt: q.prompt.trim(), options: q.options.map((o, n) => ({ key: "ABCD"[n], text: o.trim() })), correct_answers: [q.answer], sort_order: i + 1 }));
+    quizId = quiz.id;
+    const rows = generatedTheoryQuestions.map((q, i) => ({
+      quiz_id: quizId, question_type: "multiple_choice", prompt: q.prompt.trim(),
+      options: q.options.map((o, n) => ({ key: "ABCD"[n], text: o.trim() })),
+      correct_answers: [q.answer], sort_order: i + 1,
+    }));
     const { error: questionError } = await db.from("quiz_questions").insert(rows);
-    if (questionError) throw new Error(`Đã tạo quiz nhưng chưa lưu được câu hỏi: ${questionError.message}. Hãy kiểm tra Quiz của tôi.`);
+    if (questionError) throw questionError;
     message.textContent = "Đã lưu quiz.";
     generatedTheoryQuestions = [];
-  } catch (error) { message.textContent = `Không thể lưu quiz: ${error.message}`; }
+  } catch (error) {
+    // Không để lại quiz rỗng: nếu câu hỏi lỗi sau khi tạo quiz, xoá quiz vừa tạo.
+    if (quizId) {
+      await db.from("quizzes").delete().eq("id", quizId).catch(() => {});
+      message.textContent = `Không lưu được câu hỏi nên đã huỷ quiz: ${error.message || "lỗi không rõ"}. Hãy thử lưu lại.`;
+    } else {
+      message.textContent = `Không thể lưu quiz: ${error.message || "lỗi không rõ"}. Hãy thử lại.`;
+    }
+  }
   finally { button.disabled = !generatedTheoryQuestions.length; }
 }
 
