@@ -586,7 +586,7 @@ function renderCreateForm() {
   const area = document.getElementById("createQuizForm");
 
   document.getElementById("createContext").textContent =
-    `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle} • Tải tệp .docx có bảng từ vựng theo mẫu.`;
+    `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle} • Tải danh sách từ vựng Word hoặc TXT.`;
 
   area.innerHTML = `
     <form id="newQuizForm" class="quiz-form">
@@ -594,11 +594,11 @@ function renderCreateForm() {
       <input id="newQuizTitle" maxlength="150" required
         placeholder="Ví dụ: Từ vựng Unit 4 - Test 1">
 
-      <label for="outlineFile">Tệp đề cương Word</label>
+      <label for="outlineFile">Tệp từ vựng (.docx, .txt)</label>
       <input id="outlineFile" type="file"
-        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept=".txt,text/plain,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         required>
-      <p class="form-help">Nhận bảng từ vựng hoặc danh sách từng dòng theo mẫu: từ tiếng Anh: /phiên âm/ — nghĩa tiếng Việt. Dạng vận dụng cần câu ví dụ.</p>
+      <p class="form-help">Với TXT, mỗi dòng ghi: từ tiếng Anh | nghĩa tiếng Việt | câu ví dụ. Với Word, dùng bảng từ vựng hoặc danh sách từng dòng theo mẫu: từ tiếng Anh: /phiên âm/ — nghĩa tiếng Việt. Dạng vận dụng cần câu ví dụ.</p>
       <div id="vocabularyTestChoice" hidden>
         <label for="vocabularyTest">Chọn Test</label>
         <select id="vocabularyTest"></select>
@@ -1645,6 +1645,22 @@ async function parseVocabularyDocx(file) {
   return { title, groups };
 }
 
+function parseVocabularyTxt(text, filename) {
+  const title = filename.replace(/\.txt$/i, "");
+  const group = { label: title, words: [], errors: [], missingExamples: 0 };
+  text.split(/\r\n?|\n/).forEach((line, index) => {
+    if (!line.trim()) return;
+    const [english, vietnamese, example = "", ...extra] = line.split("|").map(cell => cell.trim());
+    if (!english || !vietnamese || extra.length) {
+      group.errors.push(`Dòng ${index + 1}: «${line.trim()}» sai mẫu, đã bỏ qua.`);
+      return;
+    }
+    group.words.push({ english, vietnamese, example, ipa: "" });
+    if (!example) group.missingExamples++;
+  });
+  return { title, groups: [group] };
+}
+
 async function readOutlineFile(event) {
   const message = document.getElementById("quizSaveMessage");
   const summary = document.getElementById("scanSummary");
@@ -1660,13 +1676,15 @@ async function readOutlineFile(event) {
   select.replaceChildren();
   message.textContent = "";
   if (!file) return;
-  if (!/\.docx$/i.test(file.name)) {
-    message.textContent = "Chỉ nhận tệp Word định dạng .docx.";
+  if (!/\.(docx|txt)$/i.test(file.name)) {
+    message.textContent = "Hãy chọn tệp .docx hoặc .txt.";
     return;
   }
   message.textContent = "Đang quét đề cương...";
   try {
-    const parsed = await parseVocabularyDocx(file);
+    const parsed = /\.txt$/i.test(file.name)
+      ? parseVocabularyTxt(await file.text(), file.name)
+      : await parseVocabularyDocx(file);
     // Ignore the result if the user selected another file while parsing.
     if (event.target.files?.[0] !== file) return;
     scannedDocumentTitle = parsed.title;
