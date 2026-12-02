@@ -612,9 +612,11 @@ function renderCreateForm() {
         <label><input type="checkbox" name="questionType" value="cloze"> Vận dụng: điền từ vào ví dụ</label>
       </fieldset>
 
-      <label for="newQuizCount">Số lượng câu hỏi</label>
-      <input id="newQuizCount" type="number" min="4" value="10" disabled required>
-      <p id="countHint" class="form-help">Tải tệp để xác định số câu tối đa.</p>
+      <label for="rangeStart">Từ vị trí</label>
+      <input id="rangeStart" type="number" min="0" value="1" disabled required>
+      <label for="rangeEnd">Đến vị trí (bao gồm)</label>
+      <input id="rangeEnd" type="number" min="1" disabled required>
+      <p id="countHint" class="form-help">Vị trí tính từ 1 theo danh sách từ hợp lệ. Nhập 0 để bắt đầu từ từ đầu tiên.</p>
 
       <label for="newQuizVisibility">Chia sẻ</label>
       <select id="newQuizVisibility">
@@ -1664,14 +1666,15 @@ function parseVocabularyTxt(text, filename) {
 async function readOutlineFile(event) {
   const message = document.getElementById("quizSaveMessage");
   const summary = document.getElementById("scanSummary");
-  const count = document.getElementById("newQuizCount");
+  const start = document.getElementById("rangeStart");
+  const end = document.getElementById("rangeEnd");
   const preview = document.getElementById("previewQuizBtn");
   const save = document.getElementById("saveQuizBtn");
   const choice = document.getElementById("vocabularyTestChoice");
   const select = document.getElementById("vocabularyTest");
   const file = event.target.files?.[0];
   scannedVocabulary = [];
-  preview.disabled = save.disabled = count.disabled = true;
+  preview.disabled = save.disabled = start.disabled = end.disabled = true;
   summary.hidden = choice.hidden = true;
   select.replaceChildren();
   message.textContent = "";
@@ -1693,7 +1696,7 @@ async function readOutlineFile(event) {
 
     function showGroup(index) {
       scannedVocabulary = [];
-      preview.disabled = save.disabled = count.disabled = true;
+      preview.disabled = save.disabled = start.disabled = end.disabled = true;
       summary.hidden = true;
       message.textContent = "";
       const selected = parsed.groups[index];
@@ -1730,11 +1733,10 @@ async function readOutlineFile(event) {
         message.textContent = "Cần ít nhất 4 từ vựng để tạo câu hỏi trắc nghiệm.";
       } else {
         scannedVocabulary = selected.words;
-        count.disabled = false;
-        count.min = "4";
-        count.max = String(selected.words.length);
-        count.value = String(selected.words.length);
-        document.getElementById("countHint").textContent = `Bạn có thể chọn từ 4 đến ${selected.words.length} câu hỏi.`;
+        start.disabled = end.disabled = false;
+        start.max = end.max = end.value = String(selected.words.length);
+        start.value = "1";
+        document.getElementById("countHint").textContent = `Có ${selected.words.length} từ hợp lệ. Chọn ít nhất 4 từ liên tiếp. Vị trí 0 bắt đầu từ từ đầu tiên.`;
         preview.disabled = save.disabled = false;
       }
       summary.hidden = false;
@@ -1780,30 +1782,32 @@ function selectedQuestionTypes() {
 
 function validateCreation() {
   const title = document.getElementById("newQuizTitle").value.trim();
-  const count = Number(document.getElementById("newQuizCount").value);
+  const start = document.getElementById("rangeStart").valueAsNumber;
+  const end = document.getElementById("rangeEnd").valueAsNumber;
   const types = selectedQuestionTypes();
 
   if (!title) throw new Error("Hãy nhập tên quiz.");
   if (!scannedVocabulary.length) throw new Error("Hãy tải tệp đề cương trước.");
   if (!types.length) throw new Error("Hãy chọn ít nhất một loại quiz.");
 
-  if (!Number.isInteger(count) || count < 4 ||
-      count > scannedVocabulary.length) {
-    throw new Error(`Số câu phải từ 4 đến ${scannedVocabulary.length}.`);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 ||
+      end > scannedVocabulary.length || end - Math.max(1, start) + 1 < 4) {
+    throw new Error(`Hãy chọn ít nhất 4 từ liên tiếp trong danh sách ${scannedVocabulary.length} từ.`);
   }
+  const words = scannedVocabulary.slice(Math.max(1, start) - 1, end);
 
   if (types.includes("cloze") &&
-      scannedVocabulary.some(word => !word.example)) {
+      words.some(word => !word.example)) {
     throw new Error(
       "Dạng vận dụng cần câu ví dụ cho mọi từ được quét."
     );
   }
 
   const english = new Set(
-    scannedVocabulary.map(word => word.english.toLowerCase())
+    words.map(word => word.english.toLowerCase())
   ).size;
   const vietnamese = new Set(
-    scannedVocabulary.map(word => word.vietnamese.toLowerCase())
+    words.map(word => word.vietnamese.toLowerCase())
   ).size;
 
   if ((types.includes("vi_en") || types.includes("cloze")) &&
@@ -1815,12 +1819,12 @@ function validateCreation() {
     throw new Error("Cần ít nhất 4 nghĩa tiếng Việt khác nhau.");
   }
 
-  return { title, count, types };
+  return { title, count: words.length, types, words };
 }
 
 function startPreviewQuiz() {
   try {
-    const { title, count, types } = validateCreation();
+    const { title, count, types, words } = validateCreation();
     previewMode = true;
     activeQuiz = {
       id: null,
@@ -1828,7 +1832,7 @@ function startPreviewQuiz() {
       question_count: count,
       question_types: types
     };
-    activeQuestions = makeQuestions(scannedVocabulary, activeQuiz);
+    activeQuestions = makeQuestions(words, activeQuiz);
     beginQuiz();
   } catch (error) {
     document.getElementById("quizSaveMessage").textContent = error.message;
@@ -1846,7 +1850,7 @@ async function saveNewQuiz(event) {
   const button = document.getElementById("saveQuizBtn");
 
   try {
-    const { title, count, types } = validateCreation();
+    const { title, count, types, words } = validateCreation();
 
     if (!db || !currentUser) {
       throw new Error("Hãy đăng nhập Google trước khi lưu quiz.");
@@ -1877,7 +1881,7 @@ async function saveNewQuiz(event) {
 
     if (quizError) throw quizError;
 
-    const rows = scannedVocabulary.map(word => ({
+    const rows = words.map(word => ({
       quiz_id: quiz.id,
       english: word.english,
       vietnamese: word.vietnamese,
