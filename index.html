@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, interactive-widget=resizes-content, initial-scale=1">
   <title>Quiz học tập</title>
   <link rel="stylesheet" href="css/style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
@@ -157,7 +157,8 @@
 
     <section id="play" class="page" hidden>
       <h2 id="quizTitle">Làm bài quiz</h2>
-      <p>Thời gian: <span id="timer">00:00</span></p>
+      <div class="play-meta"><span id="playPosition"></span><span>Thời gian <strong id="timer">00:00</strong></span></div>
+      <progress id="playProgress" aria-label="Tiến độ làm bài" value="0" max="1"></progress>
       <div id="questionArea"></div>
       <div id="answerFeedback" aria-live="polite"></div>
       <button id="nextBtn" type="button" hidden>Câu tiếp theo</button>

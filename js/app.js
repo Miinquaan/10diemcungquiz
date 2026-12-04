@@ -218,7 +218,9 @@ async function renderSubjects() {
     }))
     : SUBJECTS;
 
-  subjects.forEach(subject => {
+  const first = ["english", "biology", "history"];
+  const priority = subject => first.includes(subject.id) ? first.indexOf(subject.id) : first.length;
+  [...subjects].sort((a, b) => priority(a) - priority(b)).forEach(subject => {
     const button = makeButton("", () => {
       selectedSubject = subject.id;
       selectedSectionId = "";
@@ -2103,8 +2105,10 @@ function renderQuestion() {
     ? "Nộp bài" : "Bỏ qua câu này";
   answeredCurrent = false;
 
-  const heading = document.createElement("h3");
-  heading.textContent = `Câu ${questionIndex + 1}/${activeQuestions.length}`;
+  document.getElementById("playPosition").textContent = `Câu ${questionIndex + 1} / ${activeQuestions.length}`;
+  const progress = document.getElementById("playProgress");
+  progress.max = activeQuestions.length;
+  progress.value = questionIndex + 1;
 
   const guide = document.createElement("p");
   guide.textContent = question.type === "multiple_choice"
@@ -2119,7 +2123,7 @@ function renderQuestion() {
 
   const prompt = document.createElement("h3");
   prompt.textContent = question.prompt;
-  area.append(heading, guide, prompt);
+  area.append(guide, prompt);
 
   renderQuestionImages(question.images, area);
 
@@ -2280,8 +2284,11 @@ async function finishQuiz() {
 
   showPage("results");
 
-  document.getElementById("resultContent").textContent =
-    `${activeQuiz.title}: ${correctAnswers}/${activeQuestions.length} câu đúng, ${skippedQuestions} câu bỏ qua. Thời gian: ${formatDuration(seconds)}.`;
+  const score = document.createElement("strong");
+  score.textContent = `${correctAnswers}/${activeQuestions.length} câu đúng`;
+  const duration = document.createElement("span");
+  duration.textContent = `Thời gian ${formatDuration(seconds)} · Bỏ qua ${skippedQuestions} câu`;
+  document.getElementById("resultContent").replaceChildren(activeQuiz.title, score, duration);
   latestReview = activeQuestions.map((question, index) => ({
     type: question.type, prompt: question.prompt, options: question.options,
     answer: question.answer, response: questionResponses[index],
