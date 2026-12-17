@@ -188,7 +188,7 @@ h2 { margin: 0 0 8px; color: var(--primary-dark); }
   border-color: var(--subject-main);
 }
 
-.subject-card-icon, .section-card-icon, .hero-illustration {
+.subject-card-icon {
   display: grid;
   place-items: center;
   color: var(--subject-secondary);
@@ -201,56 +201,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   outline-offset: 3px;
 }
 
-.subject-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-  padding: clamp(20px, 4vw, 32px);
-  border-left: 7px solid var(--subject-main);
-  border-radius: 15px;
-  background: var(--subject-light);
-}
-.subject-hero h2 { color: #1F2937; font-size: clamp(1.65rem, 3vw, 2.2rem); }
-.subject-hero p { margin: 4px 0; }
-.subject-hero .eyebrow { color: #374151; }
-.hero-illustration { flex: 0 0 90px; height: 90px; border: 2px solid var(--subject-secondary); border-radius: 50%; font-size: 3rem; }
-.class-selector { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 20px 0 0; }
-#blockSelector { display: flex; flex-wrap: wrap; gap: 8px; }
-#blockSelector button { padding: 7px 12px; border: 1px solid #cbd5e1; background: #fff; color: #1f2937; }
-#blockSelector button[aria-pressed="true"] { border: 2px solid var(--subject-main); background: var(--subject-light); font-weight: 700; }
-#blockSelector button[aria-pressed="true"]::before { content: "✓ "; }
 .text-button { padding: 4px 8px; color: #173B75; background: transparent; text-decoration: underline; }
 .text-button:hover:not(:disabled) { background: #eef4fc; color: #173B75; }
-.direction-selector { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.direction-selector[hidden] { display: none; }
-.direction-note { flex-basis: 100%; margin: 0; }
-.direction-selector button { border: 1px solid var(--subject-secondary); background: white; color: #1f2937; }
-.direction-selector button[aria-pressed="true"] { border: 2px solid #1f2937; background: var(--subject-light); color: #1f2937; font-weight: 700; }
-.direction-selector button[aria-pressed="true"]::before { content: "✓ "; }
-#sectionList { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
-.section-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  min-height: 225px;
-  padding: 22px;
-  border: 1px solid #dce3eb;
-  border-radius: 15px;
-  background: white;
-  color: #1f2937;
-  text-align: left;
-  box-shadow: 0 4px 14px #0f172a0a;
-  overflow-wrap: anywhere;
-}
-.section-card:hover:not(:disabled) { border-color: var(--subject-main); background: white; color: #1f2937; }
-.section-card-icon { width: 48px; height: 48px; border-radius: 12px; background: var(--subject-light); }
-.section-card-label { color: #4b5563; font-size: .85rem; font-weight: 700; text-transform: uppercase; }
-.section-card-title { font-size: 1.05rem; font-weight: 700; line-height: 1.5; }
-.section-card-action { margin-top: auto; color: #173B75; font-weight: 700; }
-
 .back-link {
   margin-bottom: 20px;
   padding: 0;
@@ -468,9 +420,8 @@ footer {
   nav button { padding: 9px 10px; font-size: .86rem; }
   main { width: min(100% - 20px, 1060px); margin: 18px auto; }
   .quiz-form { padding: 16px; }
-  #subjectList, #sectionList { grid-template-columns: 1fr; }
+  #subjectList { grid-template-columns: 1fr; }
   #subjectList .subject-card { padding: 18px; font-size: 1rem; }
-  .hero-illustration { flex-basis: 58px; height: 58px; font-size: 2rem; }
 }
 
 
@@ -557,6 +508,75 @@ details textarea, fieldset textarea { width: 100%; min-height: 80px; font: inher
 #lessonExplanations label, #theoryQuestions label { display: block; margin: 10px 0; }
 #play [hidden] { display: none; }
 .legacy-schema #difficulty, .legacy-schema label[for="difficulty"], label[hidden] { display: none !important; }
+.library-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 16px;
+}
+.library-head h2, .library-head p, .library-head .study-actions { margin: 0; }
+#library { overflow-wrap: anywhere; }
+#libraryPath { color: var(--subject-secondary); font-weight: 600; }
+#library .secondary { color: var(--primary-dark); background: white; border: 1px solid var(--border); }
+#library .secondary:hover { background: #eef4fc; }
+#library [hidden], #libraryNote:empty { display: none; }
+#folderForm { background: var(--subject-light); margin-top: 18px; padding: 18px; border-radius: 12px; }
+#folderForm .study-actions { margin-bottom: 0; }
+#folderName { flex: 1 1 220px; min-width: 0; }
+#folderList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+.folder-tile {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  text-align: left;
+  gap: 2px 16px;
+  background: var(--subject-light);
+  border: 1px solid transparent;
+  color: var(--text);
+  padding: 19px;
+  border-radius: 13px;
+  overflow-wrap: anywhere;
+}
+.folder-tile:hover:not(:disabled) {
+  border-color: var(--subject-secondary);
+  background: var(--subject-light);
+  color: var(--text);
+}
+.folder-tile span {
+  grid-row: span 2;
+  width: 34px;
+  height: 23px;
+  background: var(--subject-secondary);
+  border-radius: 0 4px 4px 4px;
+  position: relative;
+}
+.folder-tile span::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  width: 15px;
+  height: 5px;
+  background: inherit;
+  border-radius: 3px 3px 0 0;
+}
+.folder-tile small, #library small { color: #435369; font-weight: 400; }
+#library .quiz-card { min-width: 0; }
+#library .quiz-card .study-actions { align-items: end; margin-bottom: 0; }
+.placement-picker { margin-left: auto; color: #435369; font-size: .875rem; max-width: 100%; }
+.placement-picker select { display: block; margin-top: 4px; width: 220px; min-height: 44px; }
+@media (max-width: 600px) {
+  .placement-picker, .placement-picker select { width: 100%; }
+  .library-head .study-actions { width: 100%; }
+  .library-head button { flex: auto; padding: 10px; }
+}
 @media (max-width: 520px) {
   #play > .study-actions button { flex: 1 1 auto; padding: 10px; }
   #resultContent { padding: 12px; }

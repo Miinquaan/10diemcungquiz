@@ -133,7 +133,8 @@ Deno.serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const geminiKey = Deno.env.get("GEMINI_API_KEY");
-  if (!supabaseUrl || !anonKey || !geminiKey) return fail(503, "not_configured");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !anonKey || !geminiKey || !serviceKey) return fail(503, "not_configured");
 
   const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   if (!/^[a-z0-9.-]+$/.test(model)) return fail(503, "not_configured");
@@ -156,12 +157,17 @@ Deno.serve(async (req) => {
   }
 
   // Trừ lượt trước khi gọi Gemini để chống spam; hoàn lại nếu Gemini không cho kết quả dùng được.
-  const { data: allowed, error: quotaError } = await client.rpc("consume_ai_quiz_quota");
+  const { data: requestId, error: quotaError } = await client.rpc("reserve_quiz_request");
   if (quotaError) return fail(503, "quota_unavailable");
-  if (!allowed) return fail(429, "quota_exceeded");
+  if (!requestId) return fail(429, "quota_exceeded");
 
+  const accountId = auth.user.id;
   const refund = async () => {
-    try { await client.rpc("refund_ai_quiz_quota"); } catch { /* ghi nhận ở log */ }
+    const service = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+    const { error } = await service.rpc("refund_quiz_request", {
+      request_id: requestId, account_id: accountId,
+    });
+    if (error) console.error("Không hoàn được lượt AI", requestId, error.code);
   };
 
   try {
@@ -170,11 +176,9 @@ Deno.serve(async (req) => {
       `<TAI_LIEU>\n${text}\n</TAI_LIEU>`;
 
     let questions: unknown[] | null = null;
-    let lastStatus = 0;
     // Thử tối đa 2 lần nếu JSON hỏng hoặc kết quả rỗng.
     for (let attempt = 0; attempt < 2 && !questions; attempt++) {
       const response = await callGemini(model, geminiKey, userText);
-      lastStatus = response.status;
       if (response.status === 429) { await refund(); return fail(429, "model_rate_limited"); }
       if (!response.ok) {
         if (response.status >= 500 && attempt === 0) continue;

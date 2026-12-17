@@ -10,6 +10,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="js/app.js" defer></script>
   <script src="js/study.js" defer></script>
+  <script src="js/folders.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -136,26 +137,33 @@
       <div id="subjectList" class="selection-grid"></div>
     </section>
 
-    <section id="sections" class="page" hidden>
-      <button type="button" class="back-link" onclick="showPage('subjects')">← Đổi môn</button>
-      <div class="subject-hero">
-        <div><p class="eyebrow" id="sectionClass"></p><h2 id="sectionHeading">Chọn phần học</h2><p id="sectionIntro" aria-live="polite"></p></div>
-        <div id="subjectIllustration" class="hero-illustration" aria-hidden="true"></div>
-      </div>
-      <div class="class-selector"><span>Khối lớp:</span> <div id="blockSelector" aria-label="Chọn khối lớp"></div></div>
-      <div id="directionSelector" class="direction-selector" aria-label="Định hướng Tin học" hidden></div>
-      <div id="sectionList" class="selection-grid"></div>
-    </section>
-
     <section id="library" class="page" hidden>
-      <button type="button" class="back-link" onclick="showPage('sections')">← Đổi phần học</button>
-      <h2 id="libraryHeading">Kho quiz</h2>
-      <p id="libraryIntro"></p>
+      <button type="button" class="back-link" id="libraryBack">← Đổi môn</button>
+      <div class="library-head">
+        <div>
+          <p id="libraryPath" class="eyebrow"></p>
+          <h2 id="libraryHeading"></h2>
+        </div>
+        <div class="study-actions">
+          <button type="button" id="addFolder" class="secondary" aria-expanded="false" aria-controls="folderForm">+ Tạo thư mục</button>
+          <button type="button" id="addQuiz">+ Tạo quiz</button>
+        </div>
+      </div>
+      <form id="folderForm" hidden>
+        <label for="folderName">Tên thư mục cá nhân</label>
+        <div class="study-actions">
+          <input type="text" id="folderName" maxlength="80" required placeholder="Ví dụ: Ôn giữa kì">
+          <button type="submit">Tạo</button>
+          <button type="button" class="secondary" id="cancelFolder">Hủy</button>
+        </div>
+      </form>
+      <p role="status" id="libraryNote"></p>
+      <div id="folderList"></div>
       <div id="quizList" class="card-list"></div>
     </section>
 
     <section id="create" class="page" hidden>
-      <button type="button" class="back-link" onclick="showPage('sections')">← Đổi phần học</button>
+      <button type="button" class="back-link" onclick="showPage('library')">← Quay về kho quiz</button>
       <h2>Tạo quiz từ đề cương</h2>
       <p id="createContext">Chọn lớp và môn trước khi tạo quiz.</p>
       <div id="createQuizForm"></div>

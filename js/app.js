@@ -28,25 +28,13 @@ const SUBJECT_DESIGN = {
   "economics-law": ["#714595", "#9A78B5", "#F5EFFA", "#D5AB46", "⚖"],
   english: ["#254F91", "#5686C1", "#EEF4FC", "#F2B544", "Aa"]
 };
-let selectedDirection = "computer";
+
 
 function applySubjectDesign(element, id) {
   const colors = SUBJECT_DESIGN[id] || SUBJECT_DESIGN.english;
   ["--subject-main", "--subject-secondary", "--subject-light", "--subject-accent"]
     .forEach((name, index) => element.style.setProperty(name, colors[index]));
   element.classList.toggle("subject-yellow", id === "informatics");
-}
-
-function sectionParts(title) {
-  const withoutDirection = title.replace(/\s*\(Định hướng (?:Khoa học máy tính|Tin học ứng dụng)\)\s*$/, "");
-  const match = withoutDirection.match(/^(Chương|Chủ đề|Phần)\s+([IVXLCDM]+)\s*:\s*(.+)$/iu);
-  return match ? { label: `${match[1]} ${match[2]}`, title: match[3] } : { label: "", title: withoutDirection };
-}
-
-function sectionSymbol(title, subject) {
-  const value = title.toLocaleLowerCase("vi");
-  const symbols = [[/điện|mạch|pin/, "⊕"], [/sóng|dao động/, "∿"], [/di truyền|dna|nhiễm sắc/, "⌁"], [/tế bào/, "◉"], [/sinh thái|sinh vật|virus/, "✿"], [/bản đồ|vùng|địa lí/, "◎"], [/dữ liệu|cơ sở/, "▦"], [/lập trình|máy tính/, "⌘"], [/pháp luật|quyền|hiến pháp/, "⚖"], [/kinh tế|thị trường|tài chính/, "▥"], [/văn minh|lịch sử|cách mạng/, "◷"], [/nguyên tử|phân tử|liên kết/, "⬡"]];
-  return symbols.find(([pattern]) => pattern.test(value))?.[1] || (SUBJECT_DESIGN[subject] || SUBJECT_DESIGN.english)[4];
 }
 
 let db = null;
@@ -70,8 +58,6 @@ let creatingQuiz = false;
 let selectedBlock = "";
 let selectedGrade = "";
 let selectedSubject = "";
-let selectedSectionId = "";
-let selectedSectionTitle = "";
 let catalogClasses = [];
 let catalogSubjects = [];
 let scannedVocabulary = [];
@@ -115,7 +101,6 @@ function showPage(pageId) {
   if (pageId === "profile") renderProfile();
   if (pageId === "classes") renderClasses();
   if (pageId === "subjects") renderSubjects();
-  if (pageId === "sections") renderSections();
   if (pageId === "library") loadQuizzes();
   if (pageId === "create") renderCreateForm();
   if (pageId === "myQuizzes") loadMyQuizzes();
@@ -160,8 +145,6 @@ async function renderBlocks() {
       selectedBlock = block;
       selectedGrade = "";
       selectedSubject = "";
-      selectedSectionId = "";
-      selectedSectionTitle = "";
       showPage("classes");
     });
     button.className = "selection-card";
@@ -194,8 +177,6 @@ async function renderClasses() {
     const button = makeButton(className, () => {
       selectedGrade = className;
       selectedSubject = "";
-      selectedSectionId = "";
-      selectedSectionTitle = "";
       showPage("subjects");
     });
     button.className = "selection-card";
@@ -234,9 +215,10 @@ async function renderSubjects() {
   [...subjects].sort((a, b) => priority(a) - priority(b)).forEach(subject => {
     const button = makeButton("", () => {
       selectedSubject = subject.id;
-      selectedSectionId = "";
-      selectedSectionTitle = "";
-      showPage("sections");
+      currentFolder = null;
+      const create = creatingQuiz;
+      creatingQuiz = false;
+      showPage(create ? "create" : "library");
     });
 
     button.className = "selection-card subject-card";
@@ -252,111 +234,9 @@ async function renderSubjects() {
   });
 }
 
-async function renderSections() {
-  if (!selectedGrade || !selectedSubject) {
-    showPage(selectedGrade ? "subjects" : "classes");
-    return;
-  }
-
-  const area = document.getElementById("sectionList");
-  const heading = document.getElementById("sectionHeading");
-  const intro = document.getElementById("sectionIntro");
-  applySubjectDesign(document.getElementById("sections"), selectedSubject);
-  document.getElementById("sectionClass").textContent = `Lớp ${selectedGrade}`;
-  const blockSelector = document.getElementById("blockSelector");
-  blockSelector.replaceChildren();
-  BLOCKS.forEach(block => {
-    const button = makeButton(`Khối ${block}`, () => {
-      if (block !== selectedGrade.slice(0, 2)) showProfile();
-    });
-    button.setAttribute("aria-pressed", String(block === selectedGrade.slice(0, 2)));
-    if (block === selectedGrade.slice(0, 2)) button.setAttribute("aria-current", "true");
-    blockSelector.appendChild(button);
-  });
-  document.getElementById("subjectIllustration").textContent = (SUBJECT_DESIGN[selectedSubject] || SUBJECT_DESIGN.english)[4];
-  heading.textContent = subjectName();
-  intro.textContent = "Đang tải danh mục...";
-  area.textContent = "Đang tải phần học...";
-
-  if (!db) {
-    area.textContent = "Chưa kết nối được danh mục phần học.";
-    return;
-  }
-
-  try {
-    const { data, error } = await db.from("course_sections")
-      .select("id,title,sort_order")
-      .eq("class_code", selectedGrade)
-      .eq("subject", selectedSubject)
-      .eq("is_active", true)
-      .order("sort_order");
-
-    if (error) throw error;
-    area.replaceChildren();
-
-    if (!data?.length) {
-      area.textContent = "Chưa có phần học cho lớp và môn này.";
-      return;
-    }
-
-    const selector = document.getElementById("directionSelector");
-    const hasDirections = selectedSubject === "informatics" && data.some(item => /\(Định hướng /.test(item.title));
-    selector.hidden = !hasDirections;
-    selector.replaceChildren();
-    const draw = () => {
-      area.replaceChildren();
-      const visible = data.filter(item => !/\(Định hướng /.test(item.title) ||
-        (selectedDirection === "computer" ? item.title.includes("(Định hướng Khoa học máy tính)") : item.title.includes("(Định hướng Tin học ứng dụng)")));
-      intro.textContent = `${visible.length} phần học • Chọn nội dung để tiếp tục`;
-      if (hasDirections) {
-        selector.replaceChildren();
-        const note = document.createElement("p");
-        note.className = "direction-note";
-        note.textContent = "Kiến thức chung luôn được hiển thị. Chọn một định hướng:";
-        selector.appendChild(note);
-        [["computer", "Khoa học máy tính"], ["applied", "Tin học ứng dụng"]].forEach(([value, label]) => {
-          const choice = makeButton(label, () => { selectedDirection = value; draw(); });
-          choice.setAttribute("aria-pressed", String(selectedDirection === value));
-          selector.appendChild(choice);
-        });
-      }
-      visible.forEach(section => {
-      const button = makeButton("", () => {
-        selectedSectionId = section.id;
-        selectedSectionTitle = section.title;
-        if (creatingQuiz) {
-          showPage("create");
-        } else showPage("library");
-      });
-      button.className = "section-card";
-      const parts = sectionParts(section.title);
-      const icon = document.createElement("span");
-      icon.className = "section-card-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.textContent = sectionSymbol(section.title, selectedSubject);
-      const label = document.createElement("span");
-      label.className = "section-card-label";
-      label.textContent = parts.label;
-      const name = document.createElement("span");
-      name.className = "section-card-title";
-      name.textContent = parts.title;
-      const action = document.createElement("span");
-      action.className = "section-card-action";
-      action.textContent = "Xem nội dung →";
-      button.append(icon, label, name, action);
-      area.appendChild(button);
-      });
-    };
-    draw();
-  } catch (error) {
-    area.textContent = `Không tải được phần học: ${error.message}`;
-  }
-}
-
 function openCreate() {
   creatingQuiz = true;
   selectedSubject = "";
-  selectedSectionId = "";
   showPage(currentUser ? (selectedGrade ? "subjects" : "profile") : "home");
 }
 
@@ -511,93 +391,9 @@ function stopTimer() {
 }
 
 function subjectName() {
-  return SUBJECTS.find(subject => subject.id === selectedSubject)?.name ||
+  return catalogSubjects.find(subject => subject.code === selectedSubject)?.name ||
+    SUBJECTS.find(subject => subject.id === selectedSubject)?.name ||
     "Môn học";
-}
-
-async function loadQuizzes() {
-  const heading = document.getElementById("libraryHeading");
-  const intro = document.getElementById("libraryIntro");
-  const area = document.getElementById("quizList");
-
-  heading.textContent = `Kho quiz ${subjectName()} - ${selectedGrade} - ${selectedSectionTitle}`;
-  intro.textContent = "Quiz của lớp và quiz chung cùng khối được hiển thị riêng.";
-  area.textContent = "Đang tải danh sách quiz...";
-
-  if (!db) {
-    area.textContent = "Chưa kết nối được kho quiz.";
-    return;
-  }
-
-  try {
-    const { data: sections, error: sectionError } = await db.from("course_sections")
-      .select("id,class_code").eq("subject", selectedSubject).eq("title", selectedSectionTitle)
-      .eq("is_active", true);
-    if (sectionError) throw sectionError;
-    const sameBlock = (sections || []).filter(item => item.class_code.startsWith(selectedGrade.slice(0, 2)));
-    const sectionIds = sameBlock.map(item => item.id);
-    const { data, error } = await db
-      .from("quizzes")
-      .select(studyColumns("id,title,description,question_count,question_types,class_code,share_scope", "difficulty"))
-      .eq("visibility", "public")
-      .eq("status", "published")
-      .eq("subject", selectedSubject)
-      .in("section_id", sectionIds.length ? sectionIds : [selectedSectionId])
-      .order("created_at", { ascending: false });
-
-    if (error) throw error;
-
-    const quizzes = (data || []).filter(quiz =>
-      (quiz.class_code === selectedGrade && quiz.share_scope === "class") || quiz.share_scope === "shared");
-
-    area.replaceChildren();
-
-    if (!quizzes.length) {
-      area.textContent = "Chưa có quiz công khai cho lớp và môn này.";
-      return;
-    }
-
-    ["class", "shared"].forEach(scope => {
-      const group = quizzes.filter(quiz => quiz.share_scope === scope);
-      const groupHeading = document.createElement("h3");
-      groupHeading.textContent = scope === "class" ? `Quiz lớp ${selectedGrade}` : "Quiz chung";
-      area.appendChild(groupHeading);
-      if (!group.length) {
-        const empty = document.createElement("p");
-        empty.textContent = "Chưa có quiz.";
-        area.appendChild(empty);
-      }
-      group.forEach(quiz => {
-      const card = document.createElement("article");
-      card.className = "quiz-card";
-
-      const title = document.createElement("h3");
-      title.textContent = quiz.title;
-
-      const description = document.createElement("p");
-      description.textContent = quiz.description || "";
-
-      const count = document.createElement("p");
-      const formats = { multiple_choice: "Trắc nghiệm", true_false: "Đúng/Sai", en_vi: "Anh → Việt", vi_en: "Việt → Anh", cloze: "Điền từ" };
-      const types = (quiz.question_types || []).map(type => formats[type] || type);
-      const minutes = Math.ceil(quiz.question_count * (types.includes("Đúng/Sai") ? 1.5 : 1));
-      count.textContent = [selectedSectionTitle, quiz.difficulty || "Chưa phân mức", types.join(", "),
-        quiz.question_count + " câu", "Khoảng " + minutes + " phút"].filter(Boolean).join(" · ");
-
-      card.append(
-        title,
-        description,
-        count,
-        makeButton("Ôn tập", () => startQuiz(quiz.id)),
-        makeButton("Kiểm tra", () => startQuiz(quiz.id, null, true))
-      );
-
-      area.appendChild(card);
-      });
-    });
-  } catch (error) {
-    area.textContent = `Không tải được quiz: ${error.message}`;
-  }
 }
 
 function renderCreateForm() {
@@ -609,7 +405,7 @@ function renderCreateForm() {
   const area = document.getElementById("createQuizForm");
 
   document.getElementById("createContext").textContent =
-    `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle} • Tải danh sách từ vựng Word hoặc TXT.`;
+    `Lớp ${selectedGrade} • ${subjectName()}${currentFolder ? " • " + currentFolder.name : ""} • Tải danh sách từ vựng Word hoặc TXT.`;
 
   area.innerHTML = `
     <form id="newQuizForm" class="quiz-form">
@@ -673,7 +469,7 @@ let generatedTheoryQuestions = [];
 
 function renderTheoryCreateForm() {
   const area = document.getElementById("createQuizForm");
-  document.getElementById("createContext").textContent = `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle}`;
+  document.getElementById("createContext").textContent = `Lớp ${selectedGrade} • ${subjectName()}${currentFolder ? " • " + currentFolder.name : ""}`;
   area.innerHTML = `
     <form id="theoryForm" class="quiz-form">
       <label for="difficulty">Mức độ</label>
@@ -813,7 +609,7 @@ async function generateTheoryQuiz() {
     const text = await readTheoryText(file);
     message.textContent = "Bước 2/2: đang tạo câu hỏi, có thể mất vài chục giây...";
     const { data, error } = await db.functions.invoke("generate-theory-quiz", {
-      body: { text, count, subject: subjectName(), section: selectedSectionTitle },
+      body: { text, count, subject: subjectName(), section: subjectName() },
     });
     if (error) throw new Error(await explainFunctionError(error));
     const questions = Array.isArray(data?.questions) ? data.questions : [];
@@ -860,7 +656,7 @@ function renderTheoryQuestions() {
     select.value = question.answer;
     select.addEventListener("change", () => { question.answer = select.value; });
     label.appendChild(select); card.appendChild(label); area.appendChild(card);
-    addLearningFields(card, question, selectedSectionTitle);
+    addLearningFields(card, question, subjectName());
   });
 }
 
@@ -889,10 +685,11 @@ async function saveTheoryQuiz(event) {
   message.textContent = "Đang lưu quiz...";
   let quizId = null;
   try {
+    const destination = folderDestination();
     const { data: quiz, error } = await db.from("quizzes").insert({
-      owner_id: currentUser.id, title, description: selectedSectionTitle,
+      owner_id: currentUser.id, title, description: subjectName(),
       ...studyFields({ difficulty: byId("difficulty").value }),
-      subject: selectedSubject, class_code: selectedGrade, section_id: selectedSectionId,
+      subject: selectedSubject, class_code: selectedGrade, section_id: null,
       visibility, share_scope: scope === "shared" ? "shared" : "class",
       status: visibility === "private" ? "private" : "published",
       question_count: generatedTheoryQuestions.length, question_types: ["multiple_choice"],
@@ -907,7 +704,7 @@ async function saveTheoryQuiz(event) {
     }));
     const { error: questionError } = await db.from("quiz_questions").insert(rows);
     if (questionError) throw questionError;
-    message.textContent = "Đã lưu quiz.";
+    await confirmQuizSaved(quizId, message, destination);
     generatedTheoryQuestions = [];
   } catch (error) {
     // Không để lại quiz rỗng: nếu câu hỏi lỗi sau khi tạo quiz, xoá quiz vừa tạo.
@@ -933,7 +730,7 @@ function normalizeHeader(value) {
 function renderBiologyCreateForm() {
   const area = document.getElementById("createQuizForm");
   document.getElementById("createContext").textContent =
-    `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle} • Mỗi quiz dùng toàn bộ câu hỏi của một bài.`;
+    `Lớp ${selectedGrade} • ${subjectName()}${currentFolder ? " • " + currentFolder.name : ""} • Mỗi quiz dùng toàn bộ câu hỏi của một bài.`;
 
   area.innerHTML = `
     <form id="biologyQuizForm" class="quiz-form">
@@ -1509,6 +1306,7 @@ async function saveBiologyQuiz(event) {
     message.textContent = "Đang lưu quiz...";
     const scope = document.getElementById("biologyQuizVisibility").value;
     const visibility = scope === "private" ? "private" : "public";
+    const destination = folderDestination();
     const { data: quiz, error } = await db.from("quizzes").insert({
       owner_id: currentUser.id,
       title,
@@ -1516,7 +1314,7 @@ async function saveBiologyQuiz(event) {
       ...studyFields({ difficulty: byId("difficulty").value }),
       subject: selectedSubject,
       class_code: selectedGrade,
-      section_id: selectedSectionId,
+      section_id: null,
       visibility,
       share_scope: scope === "shared" ? "shared" : "class",
       status: visibility === "private" ? "private" : "published",
@@ -1528,7 +1326,7 @@ async function saveBiologyQuiz(event) {
     const { error: questionsError } = await db.from("quiz_questions")
       .insert(await biologyQuestionRows(quiz.id));
     if (questionsError) throw questionsError;
-    message.textContent = visibility === "public" ? "Đã tạo quiz công khai." : "Đã lưu quiz riêng tư.";
+    await confirmQuizSaved(quiz.id, message, destination);
   } catch (error) {
     message.textContent = `Không thể lưu quiz: ${error.message}`;
   } finally {
@@ -1917,6 +1715,7 @@ async function saveNewQuiz(event) {
 
     const scope = document.getElementById("newQuizVisibility").value;
     const visibility = scope === "private" ? "private" : "public";
+    const destination = folderDestination();
     const { data: quiz, error: quizError } = await db
       .from("quizzes")
       .insert({
@@ -1926,7 +1725,7 @@ async function saveNewQuiz(event) {
         ...studyFields({ difficulty: byId("difficulty").value }),
         subject: selectedSubject,
         class_code: selectedGrade,
-        section_id: selectedSectionId,
+        section_id: null,
         visibility,
         share_scope: scope === "shared" ? "shared" : "class",
         status: visibility === "private" ? "private" : "published",
@@ -1951,9 +1750,7 @@ async function saveNewQuiz(event) {
 
     if (wordsError) throw wordsError;
 
-    message.textContent = visibility === "public"
-      ? "Đã tạo quiz công khai."
-      : "Đã lưu quiz riêng tư.";
+    await confirmQuizSaved(quiz.id, message, destination);
   } catch (error) {
     message.textContent = `Không thể lưu quiz: ${error.message}`;
   } finally {
