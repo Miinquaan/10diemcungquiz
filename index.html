@@ -9,6 +9,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="js/app.js" defer></script>
+  <script src="js/study.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -79,6 +80,8 @@
       <form id="assignmentForm" class="quiz-form">
         <label for="assignmentTitle">Tên bài tập</label><input id="assignmentTitle" maxlength="150" required>
         <label for="assignmentQuiz">Quiz công khai</label><select id="assignmentQuiz" required></select>
+        <div id="teacherReview"></div>
+        <label><input type="checkbox" id="showRanking"> Hiện xếp hạng ẩn danh sau khi nộp</label>
         <label for="assignmentClass">Lớp nhận bài</label><select id="assignmentClass" required></select>
         <label for="assignmentDue">Hạn nộp (không bắt buộc)</label><input type="datetime-local" id="assignmentDue">
         <label><input type="checkbox" id="assignmentRequireNumber"> Yêu cầu học sinh nhập số thứ tự</label>
@@ -98,7 +101,8 @@
     </section>
     <section id="home" class="page">
       <h2>Chào mừng đến Quiz học tập</h2>
-      <p>Đăng nhập và chọn lớp để bắt đầu.</p>
+      <p>Thử sức với 5 câu THPT hoặc đăng nhập để học cùng lớp.</p>
+      <button type="button" onclick="sampleQuiz()">Làm thử 5 câu</button>
       <button type="button" onclick="loginGoogle()">Đăng nhập Google</button>
     </section>
 
@@ -125,6 +129,8 @@
 
     <section id="subjects" class="page" hidden>
       <button type="button" class="back-link" onclick="showProfile()">Đổi tên hoặc lớp</button>
+      <div id="resumeList" class="study-actions"></div>
+      <button type="button" onclick="showPage('homework')">Bài tập của lớp</button>
       <h2 id="subjectHeading">Chọn môn học</h2>
       <p id="subjectIntro"></p>
       <div id="subjectList" class="selection-grid"></div>
@@ -157,11 +163,19 @@
 
     <section id="play" class="page" hidden>
       <h2 id="quizTitle">Làm bài quiz</h2>
+      <small id="draftNote"></small>
       <div class="play-meta"><span id="playPosition"></span><span>Thời gian <strong id="timer">00:00</strong></span></div>
       <progress id="playProgress" aria-label="Tiến độ làm bài" value="0" max="1"></progress>
       <div id="questionArea"></div>
       <div id="answerFeedback" aria-live="polite"></div>
-      <button id="nextBtn" type="button" hidden>Câu tiếp theo</button>
+      <div class="study-actions">
+        <button type="button" id="previous" onclick="goToQuestion(questionIndex - 1)">Câu trước</button>
+        <button type="button" id="flag" onclick="flagged[questionIndex] = !flagged[questionIndex]; renderNavigation()">Đánh dấu</button>
+        <button id="nextBtn" type="button" hidden>Câu tiếp theo</button>
+      </div>
+      <details open><summary>Danh sách câu · Nền xanh nhạt là câu đã làm</summary>
+        <div id="questionMap" class="study-actions"></div>
+      </details>
     </section>
 
     <section id="results" class="page" hidden>
@@ -169,7 +183,6 @@
       <div id="resultContent"></div>
       <button id="reviewCurrentBtn" type="button" hidden>Xem lại bài vừa làm</button>
       <div id="leaderboardWrap">
-        <h3>Bảng xếp hạng</h3>
         <div id="leaderboard"></div>
       </div>
     </section>

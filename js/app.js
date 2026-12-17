@@ -50,6 +50,16 @@ function sectionSymbol(title, subject) {
 }
 
 let db = null;
+let studySchema = true;
+
+// During a staged rollout, older projects still use the original quiz columns.
+function studyFields(values) {
+  return studySchema ? values : {};
+}
+
+function studyColumns(base, extra) {
+  return studySchema ? base + "," + extra : base;
+}
 let currentUser = null;
 let currentProfile = null;
 let isTeacher = false;
@@ -73,11 +83,8 @@ let activeQuestions = [];
 let questionResponses = [];
 let latestReview = [];
 let questionIndex = 0;
-let correctAnswers = 0;
-let skippedQuestions = 0;
 let startedAt = 0;
 let timerInterval = null;
-let answeredCurrent = false;
 let previewMode = false;
 let metafileRendererPromise = null;
 
@@ -86,7 +93,10 @@ function showPage(pageId) {
   if (currentUser && !selectedGrade && !["profile", "home"].includes(pageId)) pageId = "profile";
   const target = document.getElementById(pageId);
   if (!target) return;
-  if (pageId !== "play") stopTimer();
+  if (pageId !== "play") {
+    stopTimer();
+    currentDraftKey = "";
+  }
 
   document.querySelectorAll(".page").forEach(page => {
     page.hidden = page.id !== pageId;
@@ -194,6 +204,7 @@ async function renderClasses() {
 }
 
 async function renderSubjects() {
+  showDrafts();
   if (!selectedGrade) {
     showPage(currentUser ? "profile" : "home");
     return;
@@ -372,6 +383,11 @@ async function checkUser() {
   const { data } = await db.auth.getUser();
   currentUser = data?.user || null;
   if (currentUser) {
+    const schema = await db.from("quizzes").select("difficulty").limit(0);
+    if (schema.error && !["42703", "PGRST204"].includes(schema.error.code)) throw schema.error;
+    studySchema = !schema.error;
+    byId("createQuizForm").classList.toggle("legacy-schema", !studySchema);
+    byId("showRanking").parentElement.hidden = !studySchema;
     await loadUserProfile();
     const [teacher, admin] = await Promise.all([
       db.from("quiz_teachers").select("user_id").eq("user_id", currentUser.id).maybeSingle(),
@@ -522,7 +538,7 @@ async function loadQuizzes() {
     const sectionIds = sameBlock.map(item => item.id);
     const { data, error } = await db
       .from("quizzes")
-      .select("id,title,description,question_count,question_types,class_code,share_scope")
+      .select(studyColumns("id,title,description,question_count,question_types,class_code,share_scope", "difficulty"))
       .eq("visibility", "public")
       .eq("status", "published")
       .eq("subject", selectedSubject)
@@ -562,13 +578,18 @@ async function loadQuizzes() {
       description.textContent = quiz.description || "";
 
       const count = document.createElement("p");
-      count.textContent = `${quiz.question_count} câu hỏi`;
+      const formats = { multiple_choice: "Trắc nghiệm", true_false: "Đúng/Sai", en_vi: "Anh → Việt", vi_en: "Việt → Anh", cloze: "Điền từ" };
+      const types = (quiz.question_types || []).map(type => formats[type] || type);
+      const minutes = Math.ceil(quiz.question_count * (types.includes("Đúng/Sai") ? 1.5 : 1));
+      count.textContent = [selectedSectionTitle, quiz.difficulty || "Chưa phân mức", types.join(", "),
+        quiz.question_count + " câu", "Khoảng " + minutes + " phút"].filter(Boolean).join(" · ");
 
       card.append(
         title,
         description,
         count,
-        makeButton("Bắt đầu làm quiz", () => startQuiz(quiz.id))
+        makeButton("Ôn tập", () => startQuiz(quiz.id)),
+        makeButton("Kiểm tra", () => startQuiz(quiz.id, null, true))
       );
 
       area.appendChild(card);
@@ -592,6 +613,8 @@ function renderCreateForm() {
 
   area.innerHTML = `
     <form id="newQuizForm" class="quiz-form">
+      <label for="difficulty">Mức độ</label>
+      <select id="difficulty"><option>Cơ bản</option><option selected>Tổng hợp</option><option>Vận dụng</option></select>
       <label for="newQuizTitle">Tên quiz</label>
       <input id="newQuizTitle" maxlength="150" required
         placeholder="Ví dụ: Từ vựng Unit 4 - Test 1">
@@ -653,6 +676,8 @@ function renderTheoryCreateForm() {
   document.getElementById("createContext").textContent = `Lớp ${selectedGrade} • ${subjectName()} • ${selectedSectionTitle}`;
   area.innerHTML = `
     <form id="theoryForm" class="quiz-form">
+      <label for="difficulty">Mức độ</label>
+      <select id="difficulty"><option>Cơ bản</option><option selected>Tổng hợp</option><option>Vận dụng</option></select>
       <label for="theoryTitle">Tên quiz</label><input id="theoryTitle" maxlength="150" required>
       <label for="theoryFile">Đề cương lý thuyết (.docx hoặc PDF có chữ)</label>
       <input id="theoryFile" type="file" accept=".docx,.pdf" required>
@@ -662,6 +687,7 @@ function renderTheoryCreateForm() {
       <button type="button" id="theoryGenerate">Tạo câu hỏi</button>
       <p id="theoryMessage" aria-live="polite"></p>
       <div id="theoryQuestions"></div>
+      <label><input type="checkbox" id="reviewAI"> Tôi đã kiểm tra từng câu, đáp án và lời giải trước khi chia sẻ.</label>
       <label for="theoryVisibility">Chia sẻ</label><select id="theoryVisibility"><option value="private">Riêng tư</option><option value="class">Quiz của lớp</option><option value="shared">Quiz chung</option></select>
       <button id="theorySave" type="submit" disabled>Lưu quiz</button>
     </form>`;
@@ -813,7 +839,9 @@ function isUsableTheoryQuestion(q) {
 }
 
 function renderTheoryQuestions() {
+  byId("reviewAI").checked = false;
   const area = document.getElementById("theoryQuestions");
+  area.oninput = () => { byId("reviewAI").checked = false; };
   area.replaceChildren();
   generatedTheoryQuestions.forEach((question, index) => {
     const card = document.createElement("fieldset");
@@ -832,6 +860,7 @@ function renderTheoryQuestions() {
     select.value = question.answer;
     select.addEventListener("change", () => { question.answer = select.value; });
     label.appendChild(select); card.appendChild(label); area.appendChild(card);
+    addLearningFields(card, question, selectedSectionTitle);
   });
 }
 
@@ -848,6 +877,13 @@ async function saveTheoryQuiz(event) {
   const title = document.getElementById("theoryTitle").value.trim();
   if (!title) { message.textContent = "Hãy nhập tên quiz."; return; }
   const scope = document.getElementById("theoryVisibility").value;
+  if (scope !== "private" && (!byId("reviewAI").checked ||
+      (studySchema && generatedTheoryQuestions.some(q => !q.topic || !q.explanation)))) {
+    message.textContent = studySchema ? "Hãy điền đủ chủ đề, lời giải và xác nhận đã kiểm tra trước khi chia sẻ."
+      : "Hãy xác nhận đã kiểm tra trước khi chia sẻ.";
+    message.scrollIntoView({ block: "center" });
+    return;
+  }
   const visibility = scope === "private" ? "private" : "public";
   button.disabled = true;
   message.textContent = "Đang lưu quiz...";
@@ -855,6 +891,7 @@ async function saveTheoryQuiz(event) {
   try {
     const { data: quiz, error } = await db.from("quizzes").insert({
       owner_id: currentUser.id, title, description: selectedSectionTitle,
+      ...studyFields({ difficulty: byId("difficulty").value }),
       subject: selectedSubject, class_code: selectedGrade, section_id: selectedSectionId,
       visibility, share_scope: scope === "shared" ? "shared" : "class",
       status: visibility === "private" ? "private" : "published",
@@ -866,6 +903,7 @@ async function saveTheoryQuiz(event) {
       quiz_id: quizId, question_type: "multiple_choice", prompt: q.prompt.trim(),
       options: q.options.map((o, n) => ({ key: "ABCD"[n], text: o.trim() })),
       correct_answers: [q.answer], sort_order: i + 1,
+      ...studyFields({ topic: q.topic, explanation: q.explanation }),
     }));
     const { error: questionError } = await db.from("quiz_questions").insert(rows);
     if (questionError) throw questionError;
@@ -874,7 +912,7 @@ async function saveTheoryQuiz(event) {
   } catch (error) {
     // Không để lại quiz rỗng: nếu câu hỏi lỗi sau khi tạo quiz, xoá quiz vừa tạo.
     if (quizId) {
-      await db.from("quizzes").delete().eq("id", quizId).catch(() => {});
+      await db.from("quizzes").delete().eq("id", quizId);
       message.textContent = `Không lưu được câu hỏi nên đã huỷ quiz: ${error.message || "lỗi không rõ"}. Hãy thử lưu lại.`;
     } else {
       message.textContent = `Không thể lưu quiz: ${error.message || "lỗi không rõ"}. Hãy thử lại.`;
@@ -899,6 +937,8 @@ function renderBiologyCreateForm() {
 
   area.innerHTML = `
     <form id="biologyQuizForm" class="quiz-form">
+      <label for="difficulty">Mức độ</label>
+      <select id="difficulty"><option>Cơ bản</option><option selected>Tổng hợp</option><option>Vận dụng</option></select>
       <button type="button" id="openTheoryGenerator">Tạo câu hỏi từ lý thuyết bằng AI</button>
       <label for="biologyQuizTitle">Tên quiz</label>
       <input id="biologyQuizTitle" maxlength="150" required
@@ -914,6 +954,7 @@ function renderBiologyCreateForm() {
         <option value="">Tải đề cương để chọn bài</option>
       </select>
       <p id="biologyLessonHint" class="form-help">Quiz gồm toàn bộ câu trắc nghiệm và đúng/sai của bài đã chọn.</p>
+      <div id="lessonExplanations"></div>
 
       <label for="biologyQuizVisibility">Chia sẻ</label>
       <select id="biologyQuizVisibility">
@@ -1376,6 +1417,17 @@ function selectBiologyLesson(event) {
   selectedBiologyLesson = scannedBiologyLessons
     .find(item => item.title === event.target.value) || null;
   const enabled = Boolean(selectedBiologyLesson?.questions.length);
+  const fields = byId("lessonExplanations");
+  fields.replaceChildren();
+  if (enabled && studySchema) {
+    const details = document.createElement("details");
+    details.append(element("summary", "Bổ sung chủ đề và lời giải từng câu"));
+    selectedBiologyLesson.questions.forEach((q, i) => {
+      details.append(element("strong", (i + 1) + ". " + q.prompt));
+      addLearningFields(details, q, selectedBiologyLesson.title);
+    });
+    fields.append(details);
+  }
   document.getElementById("previewBiologyBtn").disabled = !enabled;
   document.getElementById("saveBiologyBtn").disabled = !enabled;
   if (enabled && !document.getElementById("biologyQuizTitle").value.trim()) {
@@ -1416,6 +1468,7 @@ async function biologyQuestionRows(quizId) {
     quiz_id: quizId,
     question_type: question.type,
     prompt: question.prompt,
+    ...studyFields({ topic: question.topic, explanation: question.explanation }),
     options: question.options,
     correct_answers: question.correct_answers,
     image_data: await uploadBiologyQuestionImages(quizId, question, index),
@@ -1460,6 +1513,7 @@ async function saveBiologyQuiz(event) {
       owner_id: currentUser.id,
       title,
       description: selectedBiologyLesson.title,
+      ...studyFields({ difficulty: byId("difficulty").value }),
       subject: selectedSubject,
       class_code: selectedGrade,
       section_id: selectedSectionId,
@@ -1467,7 +1521,7 @@ async function saveBiologyQuiz(event) {
       share_scope: scope === "shared" ? "shared" : "class",
       status: visibility === "private" ? "private" : "published",
       question_count: selectedBiologyLesson.questions.length,
-      question_types: ["multiple_choice", "true_false"]
+      question_types: [...new Set(selectedBiologyLesson.questions.map(q => q.type))]
     }).select("id").single();
     if (error) throw error;
     message.textContent = "Đang lưu câu hỏi và hình ảnh...";
@@ -1869,6 +1923,7 @@ async function saveNewQuiz(event) {
         owner_id: currentUser.id,
         title,
         description: scannedDocumentTitle,
+        ...studyFields({ difficulty: byId("difficulty").value }),
         subject: selectedSubject,
         class_code: selectedGrade,
         section_id: selectedSectionId,
@@ -1965,12 +2020,20 @@ function makeQuestions(words, quiz) {
       type,
       prompt,
       answer,
+      topic: quiz.description || "Từ vựng",
+      explanation: [word.english + " – " + word.vietnamese, word.example].filter(Boolean).join(". "),
       options: shuffle([answer, ...distractors])
     };
   });
 }
 
-async function startQuiz(quizId, assignment = null) {
+async function startQuiz(quizId, assignment = null, exam = Boolean(assignment)) {
+  const key = draftKey(quizId, assignment, exam);
+  try {
+    if (currentUser && localStorage.getItem(key)) return resumeDraft(key);
+  } catch {
+    // Vẫn cho làm bài nếu trình duyệt chặn bộ nhớ cục bộ.
+  }
   activeAssignment = null;
   if (assignment) {
     if (!currentUser) { alert("Hãy đăng nhập để làm bài tập."); return; }
@@ -1982,13 +2045,18 @@ async function startQuiz(quizId, assignment = null) {
     activeAssignment = { id: assignment.id, studentNumber };
   }
   showPage("play");
+  byId("nextBtn").hidden = true;
+  byId("questionMap").replaceChildren();
+  byId("answerFeedback").replaceChildren();
+  byId("previous").disabled = true;
+  byId("flag").disabled = true;
   document.getElementById("questionArea").textContent = "Đang tải câu hỏi...";
 
   try {
     const { data: quiz, error: quizError } = await db
       .from("quizzes")
       .select(
-        "id,title,subject,question_count,question_types,visibility,status,owner_id"
+        "id,title,description,subject,question_count,question_types,visibility,status,owner_id"
       )
       .eq("id", quizId)
       .single();
@@ -2008,13 +2076,14 @@ async function startQuiz(quizId, assignment = null) {
     if (quiz.subject !== "english") {
       const { data: rows, error: questionsError } = await db
         .from("quiz_questions")
-        .select("question_type,prompt,options,correct_answers,image_data,sort_order")
+        .select(studyColumns("question_type,prompt,options,correct_answers,image_data,sort_order", "topic,explanation"))
         .eq("quiz_id", quizId)
         .order("sort_order");
       if (questionsError) throw questionsError;
       activeQuestions = (rows || []).map(row => ({
         type: row.question_type,
         prompt: row.prompt,
+        topic: row.topic || quiz.description || quiz.title, explanation: row.explanation,
         options: row.options,
         answer: row.correct_answers,
         images: row.image_data || []
@@ -2029,7 +2098,7 @@ async function startQuiz(quizId, assignment = null) {
     }
 
     if (!activeQuestions.length) throw new Error("Quiz chưa có câu hỏi.");
-    beginQuiz();
+    beginQuiz(exam);
   } catch (error) {
     document.getElementById("questionArea").textContent =
       `Không mở được quiz: ${error.message}`;
@@ -2072,79 +2141,6 @@ function requestStudentNumber() {
   });
 }
 
-function beginQuiz() {
-  showPage("play");
-  questionIndex = 0;
-  correctAnswers = 0;
-  skippedQuestions = 0;
-  questionResponses = activeQuestions.map(() => null);
-  startedAt = Date.now();
-
-  document.getElementById("quizTitle").textContent = activeQuiz.title;
-  document.getElementById("timer").textContent = "00:00";
-
-  stopTimer();
-  timerInterval = setInterval(() => {
-    const seconds = Math.floor((Date.now() - startedAt) / 1000);
-    document.getElementById("timer").textContent = formatDuration(seconds);
-  }, 1000);
-
-  renderQuestion();
-}
-
-function renderQuestion() {
-  const question = activeQuestions[questionIndex];
-  const area = document.getElementById("questionArea");
-  const feedback = document.getElementById("answerFeedback");
-  const next = document.getElementById("nextBtn");
-
-  area.replaceChildren();
-  feedback.textContent = "";
-  next.hidden = false;
-  next.textContent = questionIndex === activeQuestions.length - 1
-    ? "Nộp bài" : "Bỏ qua câu này";
-  answeredCurrent = false;
-
-  document.getElementById("playPosition").textContent = `Câu ${questionIndex + 1} / ${activeQuestions.length}`;
-  const progress = document.getElementById("playProgress");
-  progress.max = activeQuestions.length;
-  progress.value = questionIndex + 1;
-
-  const guide = document.createElement("p");
-  guide.textContent = question.type === "multiple_choice"
-    ? "Chọn một đáp án đúng:"
-    : question.type === "true_false"
-      ? "Chọn Đúng hoặc Sai cho từng ý:"
-      : question.type === "en_vi"
-    ? "Chọn nghĩa tiếng Việt:"
-    : question.type === "vi_en"
-      ? "Chọn từ tiếng Anh:"
-      : "Chọn từ phù hợp để hoàn thành câu:";
-
-  const prompt = document.createElement("h3");
-  prompt.textContent = question.prompt;
-  area.append(guide, prompt);
-
-  renderQuestionImages(question.images, area);
-
-  if (question.type === "true_false") {
-    renderTrueFalseQuestion(question, area);
-    return;
-  }
-
-  question.options.forEach(option => {
-    const value = typeof option === "string"
-      ? option
-      : `${option.key}. ${option.text}`;
-    const button = makeButton(
-      value,
-      () => answerQuestion(value, button)
-    );
-    button.className = "answer-option";
-    area.appendChild(button);
-  });
-}
-
 function renderQuestionImages(images, area) {
   (images || []).forEach((image, index) => {
     const src = image.previewUrl || image.url;
@@ -2160,122 +2156,13 @@ function renderQuestionImages(images, area) {
   });
 }
 
-function renderTrueFalseQuestion(question, area) {
-  const selections = {};
-
-  question.options.forEach(assertion => {
-    const row = document.createElement("div");
-    row.className = "true-false-row";
-    const text = document.createElement("p");
-    text.textContent = `${assertion.key}. ${assertion.text}`;
-    const controls = document.createElement("div");
-    controls.className = "true-false-controls";
-
-    ["true", "false"].forEach(value => {
-      const button = makeButton(value === "true" ? "Đúng" : "Sai", () => {
-        if (answeredCurrent) return;
-        selections[assertion.key] = value;
-        questionResponses[questionIndex] = { ...selections };
-        controls.querySelectorAll("button").forEach(item => {
-          item.classList.toggle("selected-answer", item === button);
-        });
-      });
-      controls.appendChild(button);
-    });
-
-    row.append(text, controls);
-    area.appendChild(row);
-  });
-
-  const check = makeButton("Kiểm tra", () => {
-    if (Object.keys(selections).length !== question.options.length) {
-      document.getElementById("answerFeedback").textContent =
-        "Hãy chọn Đúng hoặc Sai cho tất cả các ý.";
-      return;
-    }
-
-    answeredCurrent = true;
-    const allCorrect = question.options.every((assertion, index) =>
-      selections[assertion.key] === question.answer[index]
-    );
-    if (allCorrect) correctAnswers++;
-
-    area.querySelectorAll("button").forEach(button => {
-      button.disabled = true;
-    });
-    area.querySelectorAll(".true-false-row").forEach((row, index) => {
-      const expected = question.answer[index] === "true" ? "Đúng" : "Sai";
-      const chosen = selections[question.options[index].key] === "true"
-        ? "Đúng" : "Sai";
-      row.classList.add(chosen === expected ? "correct" : "incorrect");
-      const note = document.createElement("small");
-      note.textContent = `Đáp án: ${expected}`;
-      row.appendChild(note);
-    });
-
-    document.getElementById("answerFeedback").textContent = allCorrect
-      ? "Chính xác!"
-      : "Có ý chưa đúng. Xem đáp án bên dưới mỗi ý.";
-
-    const next = document.getElementById("nextBtn");
-    next.textContent = questionIndex === activeQuestions.length - 1
-      ? "Xem kết quả" : "Câu tiếp theo";
-    next.hidden = false;
-  });
-  check.className = "check-true-false";
-  area.appendChild(check);
-}
-
-function answerQuestion(option, button) {
-  if (answeredCurrent) return;
-  answeredCurrent = true;
-
-  const question = activeQuestions[questionIndex];
-  const correct = Array.isArray(question.answer)
-    ? question.options.find(item => `${item.key}. ${item.text}` === option)?.key === question.answer[0]
-    : option === question.answer;
-
-  questionResponses[questionIndex] = option;
-
-  if (correct) correctAnswers++;
-
-  document.getElementById("answerFeedback").textContent = correct
-    ? "Chính xác!"
-    : `Chưa đúng. Đáp án: ${Array.isArray(question.answer) ? question.answer.join(", ") : question.answer}`;
-
-  document.querySelectorAll(".answer-option").forEach(answer => {
-    answer.disabled = true;
-    if (answer.textContent === question.answer ||
-        (Array.isArray(question.answer) &&
-          answer.textContent.startsWith(`${question.answer[0]}.`))) {
-      answer.classList.add("correct");
-    }
-  });
-
-  if (!correct) button.classList.add("incorrect");
-
-  const next = document.getElementById("nextBtn");
-  next.textContent = questionIndex === activeQuestions.length - 1
-    ? "Xem kết quả"
-    : "Câu tiếp theo";
-  next.hidden = false;
-}
-
-async function nextQuestion() {
-  if (questionIndex === activeQuestions.length - 1 &&
-      !confirm(`Bạn muốn nộp bài? Có ${skippedQuestions + (answeredCurrent ? 0 : 1)} câu đã bỏ qua.`)) return;
-  if (!answeredCurrent) skippedQuestions++;
-
-  if (questionIndex < activeQuestions.length - 1) {
-    questionIndex++;
-    renderQuestion();
-  } else {
-    await finishQuiz();
-  }
-}
-
 async function finishQuiz() {
   stopTimer();
+  const key = currentDraftKey;
+  const results = activeQuestions.map((q,i) => outcome(q,questionResponses[i]));
+  const correctAnswers = results.filter(value => value === "Đúng").length;
+  const skippedQuestions = results.filter(value => value === "Bỏ trống").length;
+  reviewQuizId = activeQuiz.id || activeQuiz.sourceId;
 
   const seconds = Math.max(
     1,
@@ -2291,11 +2178,13 @@ async function finishQuiz() {
   document.getElementById("resultContent").replaceChildren(activeQuiz.title, score, duration);
   latestReview = activeQuestions.map((question, index) => ({
     type: question.type, prompt: question.prompt, options: question.options,
+    topic: question.topic, explanation: question.explanation,
     answer: question.answer, response: questionResponses[index],
     images: (question.images || []).filter(image => image.url || image.previewUrl)
       .map(image => ({ url: image.url || image.previewUrl }))
   }));
   document.getElementById("reviewCurrentBtn").hidden = false;
+  reviewTools(byId("resultContent"), latestReview, reviewQuizId);
 
   const leaderboard = document.getElementById("leaderboard");
   const wrap = document.getElementById("leaderboardWrap");
@@ -2312,6 +2201,9 @@ async function finishQuiz() {
     return;
   }
 
+  const status = element("div", "Đang lưu…");
+  leaderboard.replaceChildren(status);
+  const assignmentId = activeAssignment?.id;
   try {
     const { error } = await db.from("quiz_attempts").insert({
       quiz_id: activeQuiz.id,
@@ -2321,15 +2213,18 @@ async function finishQuiz() {
       review_data: latestReview,
       score: correctAnswers,
       correct_count: correctAnswers,
-      wrong_count: activeQuestions.length - correctAnswers,
+      wrong_count: activeQuestions.length - correctAnswers - (studySchema ? skippedQuestions : 0),
+      ...studyFields({ skipped_count: skippedQuestions }),
       total_questions: activeQuestions.length,
       duration_seconds: seconds
     });
 
     if (error) throw error;
-    leaderboard.textContent = "Đã lưu kết quả của bạn.";
+    status.textContent = "Đã lưu kết quả của bạn.";
+    if (key) localStorage.removeItem(key);
+    if (assignmentId && studySchema) await displayRanking(assignmentId, status);
   } catch (error) {
-    leaderboard.textContent = `Chưa lưu được kết quả: ${error.message}`;
+    status.textContent = `Chưa lưu được kết quả: ${error.message}`;
   }
 }
 
@@ -2436,22 +2331,25 @@ async function openHistoryReview(attemptId) {
   const area = document.getElementById("historyReviewList");
   area.textContent = "Đang tải bài làm...";
   const { data, error } = await db.from("quiz_attempts")
-    .select("review_data,correct_count,total_questions,created_at")
+    .select("quiz_id,review_data,correct_count,total_questions,created_at")
     .eq("id", attemptId).eq("user_id", currentUser.id).single();
   if (error) { area.textContent = `Không tải được bài làm: ${error.message}`; return; }
   document.getElementById("historyReviewSummary").textContent =
     `${data.correct_count}/${data.total_questions} câu đúng • ${new Date(data.created_at).toLocaleString("vi-VN")}`;
-  renderReview(data.review_data);
+  renderReview(data.review_data, data.quiz_id);
 }
 
-function renderReview(review) {
+function renderReview(review, quizId, filter = "Tất cả") {
   const area = document.getElementById("historyReviewList");
   area.replaceChildren();
   if (!Array.isArray(review) || !review.length) {
     area.textContent = "Lượt làm này được lưu trước khi có chức năng xem lại nên không có đáp án chi tiết.";
     return;
   }
+  area.dataset.filter = filter;
+  reviewTools(area, review, quizId, name => renderReview(review, quizId, name));
   review.forEach((item, index) => {
+    if (filter !== "Tất cả" && outcome(item, item.response) !== filter) return;
     const card = document.createElement("article"); card.className = "quiz-card";
     const heading = document.createElement("h3"); heading.textContent = `Câu ${index + 1}: ${item.prompt}`;
     card.appendChild(heading);
@@ -2478,6 +2376,10 @@ function renderReview(review) {
       answer.textContent = `Đáp án đúng: ${correct || "Không có dữ liệu"}`;
       card.append(selected, answer);
     }
+    if (item.type === "true_false") card.append(element("p", partSummary(item, item.response)));
+    if (item.topic) card.append(element("small", item.topic));
+    if (item.explanation) card.append(element("p", item.explanation));
+    if (studySchema && currentUser && quizId) addReport(card, item, quizId);
     area.appendChild(card);
   });
 }
@@ -2495,7 +2397,7 @@ async function loadMyQuizzes() {
   try {
     const { data, error } = await db
       .from("quizzes")
-      .select("id,title,description,visibility,status,share_scope,question_count")
+      .select(studyColumns("id,title,description,visibility,status,share_scope,question_count", "difficulty"))
       .eq("owner_id", currentUser.id)
       .order("created_at", { ascending: false });
 
@@ -2517,6 +2419,10 @@ async function loadMyQuizzes() {
         `<p>${quiz.question_count} câu • ${quiz.visibility === "public"
           ? "Công khai"
           : "Riêng tư"}</p>`;
+      if (studySchema) card.append(makeButton("Phản hồi", event => {
+        event.currentTarget.disabled = true;
+        showReports(card, quiz.id);
+      }));
       card.appendChild(makeButton("Làm thử", () => startQuiz(quiz.id)));
       card.appendChild(makeButton("Chỉnh sửa", () => editMyQuiz(card, quiz)));
       card.appendChild(makeButton("Xóa", () => deleteMyQuiz(quiz, card)));
@@ -2551,8 +2457,13 @@ function editMyQuiz(card, quiz) {
   });
   visibility.value = quiz.visibility === "private" ? "private" : (quiz.share_scope === "shared" ? "shared" : "class");
   visibilityLabel.appendChild(visibility);
-  const note = document.createElement("p");
-  note.textContent = "Chỉnh sửa tên, mô tả và phạm vi chia sẻ. Nội dung câu hỏi được giữ nguyên.";
+  const levelLabel = element("label", "Mức độ");
+  const level = document.createElement("select");
+  level.add(new Option("Chưa phân mức", ""));
+  for (const value of ["Cơ bản", "Tổng hợp", "Vận dụng"]) level.add(new Option(value, value));
+  level.value = quiz.difficulty || "";
+  levelLabel.append(level);
+  levelLabel.hidden = !studySchema;
   const message = document.createElement("p");
   message.setAttribute("aria-live", "polite");
   const save = document.createElement("button");
@@ -2560,7 +2471,7 @@ function editMyQuiz(card, quiz) {
   save.textContent = "Lưu thay đổi";
   const cancel = makeButton("Hủy", () => form.remove());
   cancel.type = "button";
-  form.append(titleLabel, descriptionLabel, visibilityLabel, note, save, cancel, message);
+  form.append(titleLabel, descriptionLabel, levelLabel, visibilityLabel, save, cancel, message);
   card.appendChild(form);
   title.focus();
   form.addEventListener("submit", async event => {
@@ -2574,6 +2485,7 @@ function editMyQuiz(card, quiz) {
       const { data, error } = await db.from("quizzes").update({
         title: name,
         description: description.value.trim(),
+        ...studyFields({ difficulty: level.value || null }),
         visibility: scope === "private" ? "private" : "public",
         share_scope: scope === "shared" ? "shared" : "class",
         status: scope === "private" ? "private" : "published"
@@ -2620,7 +2532,12 @@ async function renderTeacher() {
     .eq("visibility", "public").eq("status", "published").order("title");
   quizzes.replaceChildren(new Option("Chọn quiz", ""));
   if (error) document.getElementById("assignmentMessage").textContent = error.message;
-  else (data || []).forEach(q => quizzes.add(new Option(`${q.title} • ${q.class_code || "Chung"}`, q.id)));
+  else (data || []).forEach(q => {
+    const option = new Option(q.title + " • " + (q.class_code || "Chung"), q.id);
+    option.dataset.subject = q.subject;
+    quizzes.add(option);
+  });
+  byId("teacherReview").replaceChildren();
   const result = await db.from("quiz_assignments").select("id,title,class_code,due_at,quiz_id,require_student_number")
     .eq("teacher_id", currentUser.id).order("created_at", { ascending: false });
   renderAssignmentCards(document.getElementById("teacherAssignments"), result, false);
@@ -2685,11 +2602,16 @@ function drawTeacherResults() {
 async function submitAssignment(event) {
   event.preventDefault();
   const message = document.getElementById("assignmentMessage");
+  if (byId("teacherReview").querySelector("input:disabled")) {
+    message.textContent = "Cần tải và duyệt đề trước khi giao.";
+    return;
+  }
   const due = document.getElementById("assignmentDue").value;
   const { error } = await db.from("quiz_assignments").insert({
     teacher_id: currentUser.id, title: document.getElementById("assignmentTitle").value.trim(),
     quiz_id: document.getElementById("assignmentQuiz").value,
     class_code: document.getElementById("assignmentClass").value,
+    ...studyFields({ show_ranking: byId("showRanking").checked }),
     due_at: due ? new Date(due).toISOString() : null,
     require_student_number: document.getElementById("assignmentRequireNumber").checked
   });
@@ -2722,11 +2644,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   document.getElementById("nextBtn").addEventListener("click", nextQuestion);
-  document.getElementById("reviewCurrentBtn").addEventListener("click", () => {
-    showPage("historyReview");
-    document.getElementById("historyReviewSummary").textContent = `${correctAnswers}/${activeQuestions.length} câu đúng`;
-    renderReview(latestReview);
-  });
+  byId("reviewCurrentBtn").addEventListener("click", () => openLatest());
+  byId("assignmentQuiz").addEventListener("change", previewAssignment);
   document.getElementById("profileForm").addEventListener("submit", saveProfile);
   document.getElementById("assignmentForm").addEventListener("submit", submitAssignment);
   document.getElementById("teacherGrantForm").addEventListener("submit", grantTeacher);

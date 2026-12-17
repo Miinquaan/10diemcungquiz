@@ -520,3 +520,45 @@ input,textarea,select {max-width:100%;font:inherit;scroll-margin-block:20px}
   #play {padding-bottom:max(22px,env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+.study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.study-actions button, #resumeList button {
+  min-height: 44px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#questionMap button {
+  min-width: 44px;
+  padding: 6px;
+  color: var(--primary-dark);
+  background: white;
+  border: 1px solid var(--border);
+}
+#questionMap .filled { background: #dbeafe; }
+#questionMap [aria-current=true] { outline: 2px solid var(--primary); }
+#play button[aria-pressed=true]:not(:disabled), .study-actions button[aria-pressed=true] {
+  color: white;
+  background: var(--primary-dark);
+  box-shadow: inset 0 0 0 2px white;
+  outline: 2px solid var(--primary-dark);
+}
+#play .true-false-controls button[aria-pressed=true]:disabled { outline: 3px solid var(--primary); }
+#play button:disabled.correct, #play button:disabled.incorrect { opacity: 1; }
+#play, #results, #historyReview, #teacherReview { overflow-wrap: anywhere; }
+details { margin: 14px 0; }
+summary { color: var(--primary-dark); cursor: pointer; font-weight: 600; }
+details textarea, fieldset textarea { width: 100%; min-height: 80px; font: inherit; }
+#teacherReview details { max-height: 55vh; overflow: auto; padding: 12px; background: var(--background); }
+#lessonExplanations label, #theoryQuestions label { display: block; margin: 10px 0; }
+#play [hidden] { display: none; }
+.legacy-schema #difficulty, .legacy-schema label[for="difficulty"], label[hidden] { display: none !important; }
+@media (max-width: 520px) {
+  #play > .study-actions button { flex: 1 1 auto; padding: 10px; }
+  #resultContent { padding: 12px; }
+  #historyReviewList > .study-actions { gap: 6px; }
+}
