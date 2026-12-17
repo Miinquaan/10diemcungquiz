@@ -390,6 +390,52 @@ function stopTimer() {
   timerInterval = null;
 }
 
+function searchText(value) {
+  return value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/đ/g, "d").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function setupQuizSearch(area, placeholder, filter) {
+  const id = area.id + "Search";
+  byId(id)?.parentElement.remove();
+  const bar = element("div", "");
+  bar.className = "quiz-search";
+  const input = document.createElement("input");
+  input.type = "search";
+  input.id = id;
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", placeholder);
+  input.setAttribute("aria-controls", area.id);
+  const status = element("small", "");
+  status.setAttribute("role", "status");
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+  };
+  input.oninput = () => {
+    const query = searchText(input.value);
+    const terms = query.split(" ");
+    const count = filter(text => terms.every(term => text.includes(term)), Boolean(query));
+    status.textContent = !query ? "" : count ? count + " kết quả" : "Không tìm thấy kết quả phù hợp.";
+  };
+  bar.append(input, status);
+  area.before(bar);
+}
+
+function searchQuizCards(area, placeholder) {
+  const rows = Array.from(area.children, card => ({
+    card,
+    text: searchText(Array.from(card.querySelectorAll("h3, p"), node => node.textContent).join(" "))
+  }));
+  setupQuizSearch(area, placeholder, matches => {
+    let count = 0;
+    for (const { card, text } of rows) {
+      card.hidden = !matches(text);
+      if (!card.hidden) count++;
+    }
+    return count;
+  });
+}
+
 function subjectName() {
   return catalogSubjects.find(subject => subject.code === selectedSubject)?.name ||
     SUBJECTS.find(subject => subject.id === selectedSubject)?.name ||
@@ -2103,6 +2149,7 @@ function drawAiUsageChart(rows) {
 
 async function loadHistory() {
   const area = document.getElementById("historyList");
+  byId("historyListSearch")?.parentElement.remove();
   if (!currentUser || !db) { area.textContent = "Hãy đăng nhập để xem lịch sử."; return; }
   area.textContent = "Đang tải lịch sử...";
   const { data, error } = await db.from("quiz_attempts")
@@ -2120,6 +2167,7 @@ async function loadHistory() {
     card.append(heading, info, makeButton("Xem lại", () => openHistoryReview(attempt.id)));
     area.appendChild(card);
   });
+  searchQuizCards(area, "Tìm quiz trong 100 lượt gần nhất");
 }
 
 async function openHistoryReview(attemptId) {
@@ -2183,6 +2231,7 @@ function renderReview(review, quizId, filter = "Tất cả") {
 
 async function loadMyQuizzes() {
   const area = document.getElementById("myQuizList");
+  byId("myQuizListSearch")?.parentElement.remove();
 
   if (!currentUser) {
     area.textContent = "Hãy đăng nhập Google để xem các quiz đã tạo.";
@@ -2225,6 +2274,7 @@ async function loadMyQuizzes() {
       card.appendChild(makeButton("Xóa", () => deleteMyQuiz(quiz, card)));
       area.appendChild(card);
     });
+    searchQuizCards(area, "Tìm quiz theo tên hoặc mô tả");
   } catch (error) {
     area.textContent = `Không tải được quiz: ${error.message}`;
   }
@@ -2324,6 +2374,7 @@ async function renderTeacher() {
   picker.replaceChildren(new Option("Chọn lớp", ""));
   catalogClasses.forEach(item => picker.add(new Option(item.name || item.code, item.code)));
   const quizzes = document.getElementById("assignmentQuiz");
+  byId("assignmentQuizSearch")?.parentElement.remove();
   quizzes.replaceChildren(new Option("Đang tải quiz...", ""));
   const { data, error } = await db.from("quizzes").select("id,title,subject,class_code")
     .eq("visibility", "public").eq("status", "published").order("title");
@@ -2335,12 +2386,32 @@ async function renderTeacher() {
     quizzes.add(option);
   });
   byId("teacherReview").replaceChildren();
-  const result = await db.from("quiz_assignments").select("id,title,class_code,due_at,quiz_id,require_student_number")
-    .eq("teacher_id", currentUser.id).order("created_at", { ascending: false });
+  if (quizzes.options.length > 1) {
+    const options = Array.from(quizzes.options).slice(1);
+    setupQuizSearch(quizzes, "Tìm quiz công khai theo tên hoặc lớp", matches => {
+      const selected = quizzes.value;
+      const found = options.filter(option => matches(searchText(option.text)));
+      quizzes.replaceChildren(new Option("Chọn quiz", ""), ...found);
+      quizzes.value = found.some(option => option.value === selected) ? selected : "";
+      if (!quizzes.value) byId("teacherReview").replaceChildren();
+      return found.length;
+    });
+  }
+  const result = await loadAssignments("teacher_id", currentUser.id);
   renderAssignmentCards(document.getElementById("teacherAssignments"), result, false);
 }
 
+async function loadAssignments(field, value) {
+  const columns = "id,title,class_code,due_at,quiz_id,require_student_number";
+  const fetchList = fields => db.from("quiz_assignments").select(fields)
+    .eq(field, value).order("created_at", { ascending: false });
+  const result = await fetchList(columns + ",quizzes(title)");
+  if (result.error?.code === "PGRST200") return fetchList(columns);
+  return result;
+}
+
 function renderAssignmentCards(area, result, playable) {
+  byId(area.id + "Search")?.parentElement.remove();
   area.replaceChildren();
   if (result.error) { area.textContent = `Không tải được bài tập: ${result.error.message}`; return; }
   if (!result.data?.length) { area.textContent = "Chưa có bài tập."; return; }
@@ -2350,18 +2421,22 @@ function renderAssignmentCards(area, result, playable) {
     const info = document.createElement("p");
     info.textContent = `Lớp ${item.class_code} • ${item.due_at ? `Hạn: ${new Date(item.due_at).toLocaleString("vi-VN")}` : "Không có hạn"}`;
     card.append(title, info);
+    if (item.quizzes?.title && item.quizzes.title !== item.title) {
+      card.append(element("p", "Quiz · " + item.quizzes.title));
+    }
     if (playable) card.appendChild(makeButton("Làm bài", () => startQuiz(item.quiz_id, item)));
     else card.appendChild(makeButton("Xem bảng xếp hạng", () => showTeacherResults(item)));
     area.appendChild(card);
   });
+  searchQuizCards(area, "Tìm theo tên bài tập hoặc quiz");
 }
 
 async function renderHomework() {
   const area = document.getElementById("homeworkList");
+  byId("homeworkListSearch")?.parentElement.remove();
   if (!currentUser || !selectedGrade) { area.textContent = "Hãy đăng nhập và chọn lớp."; return; }
   area.textContent = "Đang tải bài tập...";
-  const result = await db.from("quiz_assignments").select("id,title,class_code,due_at,quiz_id,require_student_number")
-    .eq("class_code", selectedGrade).order("created_at", { ascending: false });
+  const result = await loadAssignments("class_code", selectedGrade);
   renderAssignmentCards(area, result, true);
 }
 

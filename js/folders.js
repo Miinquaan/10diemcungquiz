@@ -110,6 +110,7 @@ function togglePicker(open) {
   byId("quizPicker").hidden = !open;
   byId("pickQuizzes").setAttribute("aria-expanded", String(open));
   byId("quizPicker").reset();
+  byId("pickerOptionsSearch")?.dispatchEvent(new Event("input"));
   byId("selectAllQuizzes").indeterminate = false;
   byId("submitQuizzes").disabled = true;
   byId("submitQuizzes").textContent = "Thêm quiz";
@@ -122,6 +123,7 @@ function setupPicker(folders, groups, root) {
   function addChoices(quizzes, source) {
     for (const quiz of quizzes) {
       const label = document.createElement("label");
+      label.dataset.search = searchText([quiz.title, quiz.description, source].join(" "));
       const box = document.createElement("input");
       box.type = "checkbox";
       box.name = "quiz";
@@ -149,6 +151,19 @@ function setupPicker(folders, groups, root) {
     byId("pickerHint").textContent = "Chọn các quiz trên trang môn học và thư mục đích.";
   }
   byId("selectAllRow").hidden = !options.childElementCount;
+  if (options.childElementCount) {
+    setupQuizSearch(options, "Tìm quiz để thêm", matches => {
+      let count = 0;
+      for (const label of options.children) {
+        label.hidden = !matches(label.dataset.search);
+        if (!label.hidden) count++;
+      }
+      byId("selectAllRow").hidden = !count;
+      updateSelection();
+      return count;
+    });
+    options.before(byId("selectAllRow"));
+  }
   byId("pickQuizzes").hidden = false;
   byId("folderTools").hidden = !currentFolder;
 }
@@ -158,18 +173,20 @@ byId("pickQuizzes").onclick = () => {
   togglePicker(byId("quizPicker").hidden);
 };
 byId("cancelPicker").onclick = () => togglePicker(false);
-byId("quizPicker").onchange = event => {
+function updateSelection(event) {
   const all = byId("selectAllQuizzes");
-  const choices = byId("pickerOptions").querySelectorAll("input");
-  if (event.target === all) {
+  const choices = byId("pickerOptions").querySelectorAll("label:not([hidden]) input");
+  if (event?.target === all) {
     for (const box of choices) box.checked = all.checked;
   }
   const count = byId("pickerOptions").querySelectorAll("input:checked").length;
-  all.checked = count > 0 && count === choices.length;
-  all.indeterminate = count > 0 && count < choices.length;
+  const selected = Array.from(choices).filter(box => box.checked).length;
+  all.checked = selected > 0 && selected === choices.length;
+  all.indeterminate = selected > 0 && selected < choices.length;
   byId("submitQuizzes").disabled = !count || (!currentFolder && !byId("destinationFolder").value);
   byId("submitQuizzes").textContent = count ? "Thêm " + count + " quiz" : "Thêm quiz";
-};
+}
+byId("quizPicker").onchange = updateSelection;
 byId("quizPicker").onsubmit = async event => {
   event.preventDefault();
   const ids = new FormData(event.currentTarget).getAll("quiz");
@@ -208,13 +225,13 @@ function createFolderButton(folder, count) {
   return button;
 }
 
-function placementPicker(quiz, folders) {
+function placementPicker(quiz, folders, folderId) {
   const label = element("label", "Thư mục cá nhân");
   label.className = "placement-picker";
   const picker = document.createElement("select");
   picker.add(new Option("Trang môn học", ""));
   for (const folder of folders) picker.add(new Option(folder.name, folder.id));
-  picker.value = currentFolder?.id || "";
+  picker.value = folderId;
   picker.onchange = async () => {
     const version = libraryRequest;
     const destination = { ...folderDestination(), folder_id: picker.value || null };
@@ -225,7 +242,7 @@ function placementPicker(quiz, folders) {
       await loadQuizzes();
     } catch {
       if (version !== libraryRequest) return;
-      picker.value = currentFolder?.id || "";
+      picker.value = folderId;
       picker.disabled = false;
       byId("libraryNote").textContent = "Chưa chuyển được quiz. Hãy thử lại.";
     }
@@ -234,7 +251,7 @@ function placementPicker(quiz, folders) {
   return label;
 }
 
-function createQuizCard(quiz, folders) {
+function createQuizCard(quiz, folders, folder) {
   const card = document.createElement("article");
   card.className = "quiz-card";
   const scope = quiz.visibility === "private" ? "Riêng tư" :
@@ -250,7 +267,7 @@ function createQuizCard(quiz, folders) {
   actions.className = "study-actions";
   actions.append(makeButton("Ôn tập", () => startQuiz(quiz.id)),
     makeButton("Kiểm tra", () => startQuiz(quiz.id, null, true)));
-  if (folders.length) actions.append(placementPicker(quiz, folders));
+  if (folders.length) actions.append(placementPicker(quiz, folders, folder?.id || ""));
   card.append(actions);
   return card;
 }
@@ -260,6 +277,8 @@ async function loadQuizzes() {
   const area = byId("quizList");
   const folderList = byId("folderList");
   const note = byId("libraryNote");
+  byId("folderListSearch")?.parentElement.remove();
+  byId("pickerOptionsSearch")?.parentElement.remove();
   area.replaceChildren();
   folderList.replaceChildren();
   toggleFolderForm(false);
@@ -312,8 +331,28 @@ async function loadQuizzes() {
       for (const folder of list) folderList.append(createFolderButton(folder, groups.get(folder.id).length));
     }
     if (currentFolder || (list.length && root.length)) setupPicker(list, groups, root);
-    const contents = currentFolder ? groups.get(currentFolder.id) : root;
-    for (const quiz of contents) area.append(createQuizCard(quiz, list));
+    const contents = currentFolder ? groups.get(currentFolder.id) : visible;
+    const folderById = new Map(list.map(folder => [folder.id, folder]));
+    const entries = contents.map(quiz => {
+      const folder = folderById.get(locations.get(quiz.id));
+      const text = searchText([quiz.title, quiz.description, quiz.difficulty, folder?.name].join(" "));
+      return { quiz, folder, text };
+    });
+    function showMatches(matches, searching) {
+      folderList.hidden = searching;
+      area.replaceChildren();
+      for (const entry of entries) {
+        if (!searching && !currentFolder && entry.folder) continue;
+        if (!matches(entry.text)) continue;
+        area.append(createQuizCard(entry.quiz, list, entry.folder));
+      }
+      return area.childElementCount;
+    }
+    if (entries.length) {
+      setupQuizSearch(folderList, currentFolder ? "Tìm quiz trong thư mục" : "Tìm quiz trong môn và các thư mục", showMatches);
+      byId("folderListSearch").setAttribute("aria-controls", "quizList");
+    }
+    showMatches(() => true, false);
   } catch {
     if (version !== libraryRequest) return;
     note.replaceChildren("Chưa tải được kho quiz. ", makeButton("Thử lại", loadQuizzes));
