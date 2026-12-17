@@ -12,13 +12,13 @@ function folderDestination() {
   };
 }
 
-async function moveQuiz(quizId, destination) {
+async function moveQuizzes(ids, destination) {
   const items = db.from("quiz_folder_items");
   const { folder_id, ...scope } = destination;
-  const key = { ...scope, quiz_id: quizId };
   const result = folder_id
-    ? await items.upsert({ ...key, folder_id }, { onConflict: "owner_id,class_code,subject,quiz_id" })
-    : await items.delete().match(key);
+    ? await items.upsert(ids.map(quiz_id => ({ ...destination, quiz_id })),
+        { onConflict: "owner_id,class_code,subject,quiz_id" })
+    : await items.delete().match(scope).in("quiz_id", ids);
   if (result.error) throw result.error;
 }
 
@@ -26,7 +26,7 @@ async function confirmQuizSaved(quizId, message, destination) {
   message.textContent = "Đã lưu quiz.";
   if (destination.folder_id) {
     try {
-      await moveQuiz(quizId, destination);
+      await moveQuizzes([quizId], destination);
       message.textContent = "Đã lưu quiz vào thư mục.";
     } catch {
       message.textContent = "Đã lưu quiz ở trang môn học. Hãy chọn lại thư mục cho quiz.";
@@ -36,14 +36,19 @@ async function confirmQuizSaved(quizId, message, destination) {
 }
 
 function toggleFolderForm(open) {
+  if (open) togglePicker(false);
   byId("folderForm").hidden = !open;
-  byId("addFolder").setAttribute("aria-expanded", String(open));
+  byId("addFolder").setAttribute("aria-expanded", String(open && !currentFolder));
+  byId("renameFolder").setAttribute("aria-expanded", String(open && !!currentFolder));
   byId("folderForm").reset();
+  byId("folderForm").querySelector('[type="submit"]').textContent = currentFolder ? "Lưu tên" : "Tạo";
+  byId("folderName").value = currentFolder?.name || "";
   byId("libraryNote").textContent = "";
-  if (open) byId("folderName").focus();
+  if (open) byId("folderName").select();
 }
 
 byId("addFolder").onclick = () => toggleFolderForm(byId("folderForm").hidden);
+byId("renameFolder").onclick = byId("addFolder").onclick;
 byId("cancelFolder").onclick = () => toggleFolderForm(false);
 byId("addQuiz").onclick = () => showPage("create");
 byId("libraryBack").onclick = () => {
@@ -66,16 +71,129 @@ byId("folderForm").onsubmit = async event => {
   if (submit.disabled) return;
   submit.disabled = true;
   const version = libraryRequest;
-  const { error } = await db.from("quiz_folders").insert({
-    owner_id: currentUser.id, class_code: selectedGrade, subject: selectedSubject, name
-  });
+  const { owner_id, class_code, subject, folder_id } = folderDestination();
+  const scope = { owner_id, class_code, subject };
+  const folders = db.from("quiz_folders");
+  const { error } = folder_id
+    ? await folders.update({ name }).match({ ...scope, id: folder_id }).select("id").single()
+    : await folders.insert({ ...scope, name });
   submit.disabled = false;
   if (version !== libraryRequest) return;
   if (error) {
-    note.textContent = error.code === "23505" ? "Tên này đã có trong môn học." : "Chưa tạo được thư mục. Hãy thử lại.";
+    note.textContent = error.code === "23505" ? "Tên này đã có trong môn học." : "Chưa lưu được tên thư mục. Hãy thử lại.";
     return;
   }
   await loadQuizzes();
+};
+
+byId("deleteFolder").onclick = async event => {
+  if (!currentFolder || !confirm("Xóa thư mục “" + currentFolder.name +
+    "”? Tất cả quiz bên trong sẽ trở về trang môn " + subjectName() + ".")) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  const version = libraryRequest;
+  const { owner_id, class_code, subject, folder_id } = folderDestination();
+  // The foreign key removes only the placements. The quizzes stay in the subject.
+  const { error } = await db.from("quiz_folders").delete()
+    .match({ id: folder_id, owner_id, class_code, subject }).select("id").single();
+  button.disabled = false;
+  if (version !== libraryRequest) return;
+  if (error) {
+    byId("libraryNote").textContent = "Chưa xóa được thư mục. Hãy tải lại và thử lại.";
+    return;
+  }
+  currentFolder = null;
+  await loadQuizzes();
+};
+
+function togglePicker(open) {
+  byId("quizPicker").hidden = !open;
+  byId("pickQuizzes").setAttribute("aria-expanded", String(open));
+  byId("quizPicker").reset();
+  byId("selectAllQuizzes").indeterminate = false;
+  byId("submitQuizzes").disabled = true;
+  byId("submitQuizzes").textContent = "Thêm quiz";
+  byId("libraryNote").textContent = "";
+}
+
+function setupPicker(folders, groups, root) {
+  const options = byId("pickerOptions");
+  options.replaceChildren();
+  function addChoices(quizzes, source) {
+    for (const quiz of quizzes) {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.name = "quiz";
+      box.value = quiz.id;
+      const info = element("span", quiz.title);
+      info.append(element("small", source + " · " + quiz.question_count + " câu"));
+      label.append(box, info);
+      options.append(label);
+    }
+  }
+  addChoices(root, "Trang môn học");
+  const target = byId("destinationFolder");
+  target.replaceChildren(new Option("Chọn thư mục", ""));
+  target.disabled = Boolean(currentFolder);
+  byId("destinationRow").hidden = Boolean(currentFolder);
+  if (currentFolder) {
+    for (const folder of folders) {
+      if (folder.id !== currentFolder.id) addChoices(groups.get(folder.id), "Chuyển từ " + folder.name);
+    }
+    byId("pickerHint").textContent = options.childElementCount
+      ? "Quiz đang ở thư mục khác sẽ được chuyển vào đây."
+      : "Môn này chưa có quiz nào khác để thêm.";
+  } else {
+    for (const folder of folders) target.add(new Option(folder.name, folder.id));
+    byId("pickerHint").textContent = "Chọn các quiz trên trang môn học và thư mục đích.";
+  }
+  byId("selectAllRow").hidden = !options.childElementCount;
+  byId("pickQuizzes").hidden = false;
+  byId("folderTools").hidden = !currentFolder;
+}
+
+byId("pickQuizzes").onclick = () => {
+  toggleFolderForm(false);
+  togglePicker(byId("quizPicker").hidden);
+};
+byId("cancelPicker").onclick = () => togglePicker(false);
+byId("quizPicker").onchange = event => {
+  const all = byId("selectAllQuizzes");
+  const choices = byId("pickerOptions").querySelectorAll("input");
+  if (event.target === all) {
+    for (const box of choices) box.checked = all.checked;
+  }
+  const count = byId("pickerOptions").querySelectorAll("input:checked").length;
+  all.checked = count > 0 && count === choices.length;
+  all.indeterminate = count > 0 && count < choices.length;
+  byId("submitQuizzes").disabled = !count || (!currentFolder && !byId("destinationFolder").value);
+  byId("submitQuizzes").textContent = count ? "Thêm " + count + " quiz" : "Thêm quiz";
+};
+byId("quizPicker").onsubmit = async event => {
+  event.preventDefault();
+  const ids = new FormData(event.currentTarget).getAll("quiz");
+  const destination = folderDestination();
+  if (!currentFolder) destination.folder_id = byId("destinationFolder").value;
+  if (!destination.folder_id || !ids.length || byId("submitQuizzes").disabled) return;
+  const version = libraryRequest;
+  const form = event.currentTarget;
+  byId("submitQuizzes").disabled = true;
+  form.inert = true;
+  try {
+    await moveQuizzes(ids, destination);
+    if (version !== libraryRequest) return;
+    await loadQuizzes();
+    if (libraryRequest === version + 1 && !byId("libraryNote").textContent) {
+      byId("libraryNote").textContent = "Đã thêm " + ids.length + " quiz vào thư mục.";
+    }
+  } catch {
+    if (version !== libraryRequest) return;
+    byId("libraryNote").textContent = "Chưa thêm được quiz. Hãy thử lại.";
+    byId("submitQuizzes").disabled = false;
+  } finally {
+    form.inert = false;
+  }
 };
 
 function createFolderButton(folder, count) {
@@ -102,7 +220,7 @@ function placementPicker(quiz, folders) {
     const destination = { ...folderDestination(), folder_id: picker.value || null };
     picker.disabled = true;
     try {
-      await moveQuiz(quiz.id, destination);
+      await moveQuizzes([quiz.id], destination);
       if (version !== libraryRequest) return;
       await loadQuizzes();
     } catch {
@@ -145,6 +263,10 @@ async function loadQuizzes() {
   area.replaceChildren();
   folderList.replaceChildren();
   toggleFolderForm(false);
+  togglePicker(false);
+  byId("folderTools").hidden = true;
+  byId("pickQuizzes").hidden = true;
+  byId("pickerOptions").replaceChildren();
   if (!currentUser || !db || !selectedSubject || !selectedGrade) return showPage("home");
   const { owner_id, class_code, subject } = folderDestination();
   const scope = { owner_id, class_code, subject };
@@ -167,10 +289,11 @@ async function loadQuizzes() {
     if (quizzes.error) throw quizzes.error;
     const folderError = folders.error || placements.error;
     const list = folderError ? [] : folders.data;
-    if (currentFolder && !list.some(folder => folder.id === currentFolder.id)) {
+    if (currentFolder) {
       if (folderError) throw folderError;
-      currentFolder = null;
-      return loadQuizzes();
+      currentFolder = list.find(folder => folder.id === currentFolder.id) || null;
+      if (!currentFolder) return loadQuizzes();
+      byId("libraryHeading").textContent = currentFolder.name;
     }
     note.textContent = folderError ? "Chưa tải được thư mục. Đang hiển thị tất cả quiz." : "";
     const visible = quizzes.data.filter(quiz => {
@@ -188,6 +311,7 @@ async function loadQuizzes() {
     if (!currentFolder) {
       for (const folder of list) folderList.append(createFolderButton(folder, groups.get(folder.id).length));
     }
+    if (currentFolder || (list.length && root.length)) setupPicker(list, groups, root);
     const contents = currentFolder ? groups.get(currentFolder.id) : root;
     for (const quiz of contents) area.append(createQuizCard(quiz, list));
   } catch {

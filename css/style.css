@@ -523,7 +523,27 @@ details textarea, fieldset textarea { width: 100%; min-height: 80px; font: inher
 #library .secondary { color: var(--primary-dark); background: white; border: 1px solid var(--border); }
 #library .secondary:hover { background: #eef4fc; }
 #library [hidden], #libraryNote:empty { display: none; }
-#folderForm { background: var(--subject-light); margin-top: 18px; padding: 18px; border-radius: 12px; }
+#folderForm, #quizPicker { background: var(--subject-light); margin-top: 18px; padding: 18px; border-radius: 12px; }
+#library #deleteFolder { color: var(--danger); }
+#library #deleteFolder:hover { background: #fff1f2; border-color: #fca5a5; }
+#quizPicker h3, #quizPicker .study-actions { margin: 0; }
+#selectAllRow { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; font-weight: 600; }
+#selectAllQuizzes { width: 19px; height: 19px; accent-color: var(--primary); }
+#destinationRow { display: block; margin-bottom: 14px; font-weight: 600; }
+#destinationFolder { display: block; margin-top: 6px; min-height: 44px; width: 100%; }
+#pickerOptions { max-height: 45vh; overflow-y: auto; border-radius: 10px; margin-bottom: 14px; }
+#pickerOptions label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: white;
+  padding: 12px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+}
+#pickerOptions label:has(:checked) { border-color: var(--primary); background: #eef4ff; }
+#pickerOptions input { flex-shrink: 0; width: 19px; height: 19px; accent-color: var(--primary); }
+#pickerOptions small { display: block; margin-top: 3px; }
 #folderForm .study-actions { margin-bottom: 0; }
 #folderName { flex: 1 1 220px; min-width: 0; }
 #folderList {

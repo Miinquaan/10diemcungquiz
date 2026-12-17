@@ -146,8 +146,13 @@
         </div>
         <div class="study-actions">
           <button type="button" id="addFolder" class="secondary" aria-expanded="false" aria-controls="folderForm">+ Tạo thư mục</button>
+          <button type="button" id="pickQuizzes" class="secondary" aria-expanded="false" aria-controls="quizPicker" hidden>Chọn nhiều quiz</button>
           <button type="button" id="addQuiz">+ Tạo quiz</button>
         </div>
+      </div>
+      <div id="folderTools" class="study-actions" hidden>
+        <button type="button" id="renameFolder" class="secondary" aria-expanded="false" aria-controls="folderForm">Đổi tên thư mục</button>
+        <button type="button" id="deleteFolder" class="secondary">Xóa thư mục</button>
       </div>
       <form id="folderForm" hidden>
         <label for="folderName">Tên thư mục cá nhân</label>
@@ -155,6 +160,19 @@
           <input type="text" id="folderName" maxlength="80" required placeholder="Ví dụ: Ôn giữa kì">
           <button type="submit">Tạo</button>
           <button type="button" class="secondary" id="cancelFolder">Hủy</button>
+        </div>
+      </form>
+      <form id="quizPicker" hidden>
+        <h3>Thêm quiz vào thư mục</h3>
+        <p id="pickerHint"></p>
+        <label id="selectAllRow"><input type="checkbox" id="selectAllQuizzes"> Chọn tất cả</label>
+        <div id="pickerOptions"></div>
+        <label id="destinationRow" hidden>Thư mục đích
+          <select id="destinationFolder" required disabled></select>
+        </label>
+        <div class="study-actions">
+          <button type="submit" id="submitQuizzes" disabled>Thêm quiz</button>
+          <button type="button" class="secondary" id="cancelPicker">Hủy</button>
         </div>
       </form>
       <p role="status" id="libraryNote"></p>
