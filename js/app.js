@@ -789,7 +789,7 @@ function renderBiologyCreateForm() {
 
       <label for="biologyOutlineFile">Tệp đề cương trắc nghiệm và đúng/sai</label>
       <input id="biologyOutlineFile" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
-      <p class="form-help">Nhận .docx và .pdf. Với Word, ảnh đi kèm từng câu được giữ lại trong quiz; ảnh EMF/WMF được chuyển sang PNG chỉ để trình duyệt hiển thị, đồng thời vẫn lưu bản gốc. Tệp .doc cũ cần được lưu lại thành .docx trước khi tải.</p>
+      <p class="form-help">Trong .docx, gạch chân chữ A–D hoặc nội dung đáp án đúng. Với PDF có chữ, dùng công cụ chú thích gạch chân hoặc dấu *. Với Word, ảnh đi kèm từng câu được giữ lại trong quiz; ảnh EMF/WMF được chuyển sang PNG chỉ để trình duyệt hiển thị, đồng thời vẫn lưu bản gốc. Tệp .doc cũ cần được lưu lại thành .docx trước khi tải.</p>
 
       <div id="biologyScanSummary" class="scan-summary" hidden></div>
       <label for="biologyLessonSelect">Tạo quiz cho bài</label>
@@ -827,10 +827,24 @@ function renderBiologyCreateForm() {
     .addEventListener("click", startBiologyPreview);
 }
 
-function markedParagraph(paragraph) {
+function wordUnderline(properties, ns) {
+  const line = properties && directChildren(properties, "u")[0];
+  if (!line) return undefined;
+  return !/^(none|false|0|off)$/i.test(line.getAttributeNS(ns, "val") || "single");
+}
+
+function markedParagraph(paragraph, styles = new Map()) {
   const namespace =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-  const runs = directChildren(paragraph, "r");
+  const runs = Array.from(paragraph.getElementsByTagNameNS(namespace, "r"))
+    .filter(run => {
+      let parent = run.parentNode;
+      while (parent && parent !== paragraph) {
+        if (["p", "del", "moveFrom"].includes(parent.localName)) return false;
+        parent = parent.parentNode;
+      }
+      return true;
+    });
   return runs.map((run, index) => {
     const text = Array.from(run.getElementsByTagNameNS(namespace, "t"))
       .map(node => node.textContent).join("");
@@ -844,11 +858,10 @@ function markedParagraph(paragraph) {
       if (embeddedEquation && /[35][′’']\s*$/.test(before) && /^\s*[35][′’']/.test(after)) return "→";
       return "";
     }
-    const underlined = Boolean(
-      run.querySelector("u") ||
-      run.getElementsByTagNameNS(namespace, "u").length
-    );
-    return underlined ? `[[U]]${text}[[/U]]` : text;
+    const properties = directChildren(run, "rPr")[0];
+    const style = properties && directChildren(properties, "rStyle")[0]?.getAttributeNS(namespace, "val");
+    const underlined = wordUnderline(properties, namespace) ?? styles.get(style);
+    return underlined && text.trim() ? `[[U]]${text}[[/U]]` : text;
   }).join("").replace(/\s+/g, " ").trim();
 }
 
@@ -1022,7 +1035,7 @@ function markedTextState(marked) {
       isUnderlined = false;
     } else {
       plain += token;
-      underlined.push(...Array.from(token, () => isUnderlined));
+      for (let i = 0; i < token.length; i++) underlined.push(isUnderlined && /\S/.test(token[i]));
     }
   });
   return { plain, underlined };
@@ -1102,9 +1115,18 @@ async function parseBiologyDocx(file) {
   );
   const namespace =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const styles = new Map();
+  const styleFile = zip.file("word/styles.xml");
+  if (styleFile) {
+    const doc = new DOMParser().parseFromString(await styleFile.async("text"), "application/xml");
+    for (const style of doc.getElementsByTagNameNS(namespace, "style")) {
+      const properties = directChildren(style, "rPr")[0];
+      styles.set(style.getAttributeNS(namespace, "styleId"), wordUnderline(properties, namespace));
+    }
+  }
   const paragraphs = Array.from(xml.getElementsByTagNameNS(namespace, "p"))
     .map(paragraph => ({
-      marked: markedParagraph(paragraph),
+      marked: markedParagraph(paragraph, styles),
       imageIds: paragraphImageIds(paragraph)
     }))
     .filter(paragraph => paragraph.marked || paragraph.imageIds.length);
@@ -1196,6 +1218,21 @@ async function parseBiologyPdf(file) {
   for (let number = 1; number <= pdf.numPages; number++) {
     const page = await pdf.getPage(number);
     const content = await page.getTextContent();
+    const regions = [];
+    for (const annotation of await page.getAnnotations()) {
+      if (annotation.subtype !== "Underline") continue;
+      const points = annotation.quadPoints;
+      if (!points?.length) {
+        if (annotation.rect) regions.push(annotation.rect);
+        continue;
+      }
+      const coords = typeof points[0] === "number" ? Array.from(points)
+        : points.flat().flatMap(point => [point.x, point.y]);
+      for (let i = 0; i + 7 < coords.length; i += 8) {
+        const [a,b,c,d,e,f,g,h] = coords.slice(i, i + 8);
+        regions.push([Math.min(a,c,e,g), Math.min(b,d,f,h), Math.max(a,c,e,g), Math.max(b,d,f,h)]);
+      }
+    }
     const lines = new Map();
     content.items.filter(item => item.str).forEach(item => {
       const y = Math.round(item.transform[5]);
@@ -1207,7 +1244,15 @@ async function parseBiologyPdf(file) {
       .forEach(([, items]) => {
         paragraphs.push(items
           .sort((first, second) => first.transform[4] - second.transform[4])
-          .map(item => item.str).join(" ").replace(/\s+/g, " ").trim());
+          .map(item => {
+            const y = item.transform[5] + item.height * 0.35;
+            return item.str.split("").map((char, i) => {
+              const x = item.transform[4] + item.width * (i + 0.5) / item.str.length;
+              const marked = regions.some(([left, bottom, right, top]) =>
+                x >= left && x <= right && y >= bottom && y <= top);
+              return marked && char.trim() ? `[[U]]${char}[[/U]]` : char;
+            }).join("").replaceAll("[[/U]][[U]]", "");
+          }).join(" ").replace(/\s+/g, " ").trim());
       });
   }
   return parseBiologyBlocks(paragraphs);
@@ -1240,7 +1285,7 @@ async function readBiologyOutlineFile(event) {
     scannedBiologyLessons = /\.pdf$/i.test(file.name)
       ? await parseBiologyPdf(file)
       : await parseBiologyDocx(file);
-    if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Với PDF, hãy dùng dấu * để đánh dấu đáp án đúng.");
+    if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Hãy gạch chân đáp án đúng trong Word hoặc đánh dấu bằng dấu * trước đáp án.");
     select.replaceChildren(new Option("Chọn bài", ""));
     scannedBiologyLessons.forEach(item => {
       const multiple = item.questions.filter(q => q.type === "multiple_choice").length;
