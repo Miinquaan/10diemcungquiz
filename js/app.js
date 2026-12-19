@@ -846,8 +846,10 @@ function markedParagraph(paragraph, styles = new Map()) {
       return true;
     });
   return runs.map((run, index) => {
-    const text = Array.from(run.getElementsByTagNameNS(namespace, "t"))
-      .map(node => node.textContent).join("");
+    const text = Array.from(run.childNodes).map(node => {
+      if (node.localName === "t") return node.textContent;
+      return ["tab", "br", "cr"].includes(node.localName) ? " " : "";
+    }).join("");
     if (!text) {
       const embeddedEquation = Array.from(run.getElementsByTagName("*"))
         .some(node => node.localName === "OLEObject" && /^Equation\./i.test(node.getAttribute("ProgID") || ""));
@@ -928,6 +930,7 @@ function splitInlineQuestions(paragraph) {
 }
 
 function parseBiologyBlocks(paragraphs) {
+  const skipped = [];
   const plain = paragraph => withoutMarks(typeof paragraph === "string" ? paragraph : paragraph.marked);
   const keyIndex = paragraphs.findIndex(p => /^(?:bang\s+)?dap an(?:\s+(?:va giai thich|tham khao|trac nghiem))?\s*[:.]?$/i.test(normalizeHeader(plain(p))));
   const choices = new Map();
@@ -959,12 +962,16 @@ function parseBiologyBlocks(paragraphs) {
 
   const finish = () => {
     if (!block || !lesson || !type) return;
-    const question = type === "multiple_choice"
-      ? parseBiologyChoice(block.marked, choices.get(block.number))
-      : parseBiologyTrueFalse(block.lines);
+    const warn = () => skipped.push(lesson + " · " + withoutMarks(block.marked).slice(0, 100));
+    const labels = block.lines.slice(1).map(line =>
+      withoutMarks(line).match(/^\*?([a-d])[.):]/)?.[1]).filter(Boolean).join("");
+    const isTF = labels === "abcd" || type === "true_false";
+    const question = isTF ? parseBiologyTrueFalse(block.lines)
+      : parseBiologyChoice(block.marked, choices.get(block.number));
+    if (!question) return warn();
     if (question) {
       if (question.type === "true_false" && assertions.size) {
-        if (!question.options.every(option => assertions.has(block.number + option.key))) return;
+        if (!question.options.every(option => assertions.has(block.number + option.key))) return warn();
         question.options.forEach(option => { option.correct = assertions.get(block.number + option.key); });
         question.correct_answers = question.options.map(option => String(option.correct));
       }
@@ -993,6 +1000,7 @@ function parseBiologyBlocks(paragraphs) {
       finish();
       block = null;
       lesson = newLesson;
+      type = "multiple_choice";
       return;
     }
 
@@ -1017,10 +1025,12 @@ function parseBiologyBlocks(paragraphs) {
 
   finish();
 
-  return [...lessons.entries()].map(([title, questions]) => ({
+  const result = [...lessons.entries()].map(([title, questions]) => ({
     title,
     questions
   })).filter(lessonItem => lessonItem.questions.length);
+  result.skipped = skipped;
+  return result;
 }
 
 function markedTextState(marked) {
@@ -1043,10 +1053,11 @@ function markedTextState(marked) {
 
 function parseBiologyChoice(marked, answerKey) {
   const state = markedTextState(marked);
-  const clean = state.plain;
+  const clean = state.plain.replace(/С(?=\s*[.):])/g, "C");
   const candidates = [...clean.matchAll(/()(\*?)([A-D])[ \t]*[.):]/g)];
   const matches = [];
-  for (const key of "ABCD") {
+  const order = candidates.map(m => m[3]).join("") === "ACBD" ? "ACBD" : "ABCD";
+  for (const key of order) {
     const previous = matches[matches.length - 1];
     const possible = candidates.filter(match => match[3] === key &&
       (!previous || match.index > previous.index) &&
@@ -1056,7 +1067,7 @@ function parseBiologyChoice(marked, answerKey) {
     if (!label) return null;
     matches.push(label);
   }
-  if (matches.map(match => match[3]).join("") !== "ABCD") return null;
+  if (matches.map(match => match[3]).join("") !== order) return null;
   const labelOffset = match => match.index + match[1].length;
   const first = labelOffset(matches[0]);
   const prompt = clean.slice(0, first)
@@ -1073,6 +1084,7 @@ function parseBiologyChoice(marked, answerKey) {
     if (answerKey) return { key, text, correct: key === answerKey };
     return { key, text: text.replace(/^\*\s*|\s*\*$/g, ""), correct: hasUnderline || Boolean(match[2]) || /^\*|\*$/.test(text) };
   });
+  options.sort((a, b) => a.key.localeCompare(b.key));
   const correct = options.filter(option => option.correct).map(option => option.key);
   return prompt && options.every(option => option.text) && correct.length === 1
     ? { type: "multiple_choice", prompt, options, correct_answers: correct }
@@ -1082,12 +1094,16 @@ function parseBiologyChoice(marked, answerKey) {
 function parseBiologyTrueFalse(lines) {
   const first = withoutMarks(lines[0] || "")
     .replace(/^(?:Câu\s*)?\d+\s*[.):]?\s*/i, "").trim();
+  const context = [first];
   const assertions = [];
 
   lines.slice(1).forEach(line => {
     const clean = withoutMarks(line);
     const match = clean.match(/^(\*?)([a-d])\s*[.):]\s*(.+)/i);
-    if (!match) return;
+    if (!match) {
+      if (!assertions.length && clean) context.push(clean);
+      return;
+    }
     assertions.push({
       key: match[2].toLowerCase(),
       text: match[3].replace(/^\*\s*|\s*\*$/g, "").trim(),
@@ -1095,10 +1111,10 @@ function parseBiologyTrueFalse(lines) {
     });
   });
 
-  return first && assertions.length
+  return first && assertions.map(item => item.key).join("") === "abcd"
     ? {
       type: "true_false",
-      prompt: first,
+      prompt: context.join("\n"),
       options: assertions,
       correct_answers: assertions.map(item => item.correct ? "true" : "false")
     }
@@ -1124,11 +1140,40 @@ async function parseBiologyDocx(file) {
       styles.set(style.getAttributeNS(namespace, "styleId"), wordUnderline(properties, namespace));
     }
   }
+  // Resolve Word list labels without numbering unrelated lists or blank section breaks.
+  const lists = new Map();
+  const numbering = zip.file("word/numbering.xml");
+  const attr = (node, key = "val") => node?.getAttributeNS(namespace, key);
+  const child = (node, key) => node && directChildren(node, key)[0];
+  if (numbering) {
+    const doc = new DOMParser().parseFromString(await numbering.async("text"), "application/xml");
+    const definitions = new Map(Array.from(doc.getElementsByTagNameNS(namespace, "abstractNum"),
+      node => [attr(node, "abstractNumId"), node]));
+    for (const num of doc.getElementsByTagNameNS(namespace, "num")) {
+      const definition = definitions.get(attr(child(num, "abstractNumId")));
+      if (!definition) continue;
+      for (const level of directChildren(definition, "lvl")) {
+        const label = attr(child(level, "lvlText")) || "";
+        if (!/^Câu\s*%\d/i.test(label)) continue;
+        const depth = attr(level, "ilvl");
+        const override = directChildren(num, "lvlOverride").find(n => attr(n, "ilvl") === depth);
+        const start = attr(child(override, "startOverride")) ?? attr(child(level, "start"));
+        lists.set(attr(num, "numId") + ":" + depth, Number(start ?? 1));
+      }
+    }
+  }
   const paragraphs = Array.from(xml.getElementsByTagNameNS(namespace, "p"))
-    .map(paragraph => ({
-      marked: markedParagraph(paragraph, styles),
-      imageIds: paragraphImageIds(paragraph)
-    }))
+    .map(paragraph => {
+      let marked = markedParagraph(paragraph, styles);
+      const list = child(child(paragraph, "pPr"), "numPr");
+      const key = attr(child(list, "numId")) + ":" + (attr(child(list, "ilvl")) || "0");
+      if (marked && lists.has(key)) {
+        const number = lists.get(key);
+        lists.set(key, number + 1);
+        if (!/^Câu\s*\d+/i.test(withoutMarks(marked))) marked = "Câu " + number + ". " + marked;
+      }
+      return { marked, imageIds: paragraphImageIds(paragraph) };
+    })
     .filter(paragraph => paragraph.marked || paragraph.imageIds.length);
   const lessons = parseBiologyBlocks(paragraphs);
   await attachDocxImages(zip, lessons);
@@ -1285,6 +1330,21 @@ async function readBiologyOutlineFile(event) {
     scannedBiologyLessons = /\.pdf$/i.test(file.name)
       ? await parseBiologyPdf(file)
       : await parseBiologyDocx(file);
+    const skipped = scannedBiologyLessons.skipped || [];
+    summary.replaceChildren();
+    if (skipped.length) {
+      const details = document.createElement("details");
+      const label = document.createElement("summary");
+      label.textContent = "Không đọc được " + skipped.length + " câu. Kiểm tra các lựa chọn và đáp án";
+      details.append(label);
+      for (const item of skipped) {
+        const row = document.createElement("p");
+        row.textContent = item;
+        details.append(row);
+      }
+      summary.append(details);
+      summary.hidden = false;
+    }
     if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Hãy gạch chân đáp án đúng trong Word hoặc đánh dấu bằng dấu * trước đáp án.");
     select.replaceChildren(new Option("Chọn bài", ""));
     scannedBiologyLessons.forEach(item => {
@@ -1293,7 +1353,7 @@ async function readBiologyOutlineFile(event) {
       select.add(new Option(`${item.title} — ${multiple} trắc nghiệm, ${tf} đúng/sai`, item.title));
     });
     select.disabled = false;
-    summary.textContent = `Đã quét ${scannedBiologyLessons.length} bài. Chọn một bài để tạo quiz toàn bộ câu hỏi.`;
+    summary.prepend(`Đã quét ${scannedBiologyLessons.length} bài. Chọn một bài để tạo quiz toàn bộ câu hỏi.`);
     summary.hidden = false;
     message.textContent = "";
   } catch (error) {
