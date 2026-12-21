@@ -1,0 +1,34 @@
+.mode-switch {display:flex;gap:4px;background:#eef3fc;border-radius:14px;padding:5px;margin-bottom:18px}
+.mode-switch button, #sheetFilters button {flex:1;background:transparent;color:#163866;border:1px solid transparent}
+.mode-switch [aria-current=page],#sheetFilters [aria-pressed=true] {background:#1748bd;color:white}
+#examBar:not([hidden]),#sheetGrid,.sheet-close {display:flex;gap:8px}
+#examBar {justify-content:space-between;margin:8px 0}
+.taking-exam .site-header,.taking-exam .admin-sidebar,.taking-exam footer {display:none}
+.taking-exam main {max-width:840px;margin:0 auto;padding:0 12px}
+.taking-exam #play {padding:0 14px 12px;box-shadow:none}
+.taking-exam .exam-head,.taking-exam #play>.study-actions {position:sticky;z-index:3;background:white}
+.taking-exam .exam-head {top:0;padding-top:12px;border-bottom:1px solid #dbe5f4}
+.taking-exam #quizTitle {font-size:1.05rem;margin:0;overflow-wrap:anywhere}
+.taking-exam .play-meta {margin-top:4px}
+.taking-exam #play>.study-actions {bottom:0;padding:10px 0 max(10px,env(safe-area-inset-bottom));border-top:1px solid #dae4f6}
+.taking-exam #play>.study-actions button {flex:1;min-height:46px}
+#previous,#flag,#examBar button:first-child,.sheet-close {background:#ebf2ff;color:#173b75}
+#examSheet {border:0;border-radius:20px;padding:20px;width:min(90vw,510px);max-height:86dvh;overflow:auto;color:#172d50;overflow-wrap:anywhere}
+#examSheet::backdrop {background:#0a224a77}
+#examSheet h2 {font-size:1.25rem;margin:4px 0 16px}
+.sheet-close {float:right;margin:0 0 8px 8px}
+#sheetGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(54px,1fr));margin:16px 0}
+#sheetGrid button {background:white;border:1px solid #b9cce9;padding:6px;color:#183261;min-height:44px}
+#sheetGrid .done {background:#e4f0ff}
+#sheetGrid [aria-current=true] {outline:2px solid #1544c1}
+#syncNotice:not([hidden]),.ai-help,#wrongHelp:not(:empty) {background:#eef5ff;color:#173b75;padding:14px;margin:12px 0;border-radius:14px;overflow-wrap:anywhere;white-space:pre-line}
+#syncNotice:not([hidden]) {background:#fff4ce;color:#653c03}
+#draftNote {font-size:.875rem;color:#36517b}
+@media(max-width:600px){
+ .taking-exam main {width:100%;padding:0}
+ .taking-exam #play>.study-actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ .taking-exam #play>.study-actions button,#sheetFilters button {padding:8px 4px;line-height:1.25}
+ #examSheet {width:100%;margin:auto auto 0;border-radius:20px 20px 0 0;padding:16px 16px max(22px,env(safe-area-inset-bottom))}
+ #sheetFilters {clear:both}
+ .taking-exam #quizTitle {max-height:3em;overflow:auto}
+}

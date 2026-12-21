@@ -11,6 +11,8 @@
   <script src="js/app.js" defer></script>
   <script src="js/study.js" defer></script>
   <script src="js/folders.js" defer></script>
+  <script src="js/session.js" defer></script>
+  <link rel="stylesheet" href="css/exam.css">
 </head>
 <body>
   <header class="site-header">
@@ -22,7 +24,7 @@
       <button type="button" onclick="openCreate()">Tạo quiz</button>
       <button type="button" onclick="showPage('myQuizzes')">Quiz của tôi</button>
       <button type="button" onclick="showPage('history')">Lịch sử làm bài</button>
-      <button id="homeworkNav" type="button" onclick="showPage('homework')" hidden>Bài tập</button>
+      <button id="homeworkNav" type="button" onclick="openExams()" hidden>Kiểm tra</button>
       <button id="teacherNav" type="button" onclick="showPage('teacher')" hidden>Giáo viên</button>
       <button id="adminMenuToggle" type="button" aria-controls="adminSidebar" aria-expanded="false" hidden>☰ Quản trị</button>
       <button id="loginBtn" type="button" onclick="loginGoogle()">Đăng nhập Google</button>
@@ -46,6 +48,7 @@
   </aside>
 
   <main>
+    <div id="syncNotice" role="status" hidden></div>
     <section id="aiAdmin" class="page" hidden>
       <h2>Thống kê tạo quiz AI</h2>
       <p>Thống kê hôm nay theo ngày UTC, làm mới lúc 07:00 giờ Việt Nam.</p>
@@ -72,7 +75,12 @@
       <div id="historyReviewList" class="card-list" aria-live="polite"></div>
     </section>
     <section id="homework" class="page" hidden>
-      <h2>Bài tập của lớp</h2><div id="homeworkList" class="card-list"></div>
+      <div class="mode-switch"><button onclick="creatingQuiz=false;showPage('home')">Ôn tập</button><button aria-current="page">Kiểm tra</button></div>
+      <h2>Kiểm tra</h2>
+      <p>Chọn bài giáo viên giao hoặc tự kiểm tra theo môn. Xem đáp án sau khi nộp bài.</p>
+      <div id="examDrafts" class="study-actions"></div>
+      <button onclick="browseTests()">Tự kiểm tra theo môn</button>
+      <h3>Bài giáo viên giao</h3><div id="homeworkList" class="card-list"></div>
     </section>
     <section id="teacher" class="page" hidden>
       <h2>Giao bài tập</h2><p>Chọn quiz công khai và lớp nhận bài.</p>
@@ -103,7 +111,9 @@
     <section id="home" class="page">
       <h2>Chào mừng đến Quiz học tập</h2>
       <p>Thử sức với 5 câu THPT hoặc đăng nhập để học cùng lớp.</p>
-      <button type="button" onclick="sampleQuiz()">Làm thử 5 câu</button>
+      <button type="button" onclick="sampleQuiz()">Ôn thử 5 câu</button>
+      <button type="button" onclick="sampleQuiz(true)">Kiểm tra thử</button>
+      <div id="guestDrafts" class="study-actions"></div>
       <button type="button" onclick="loginGoogle()">Đăng nhập Google</button>
     </section>
 
@@ -131,7 +141,7 @@
     <section id="subjects" class="page" hidden>
       <button type="button" class="back-link" onclick="showProfile()">Đổi tên hoặc lớp</button>
       <div id="resumeList" class="study-actions"></div>
-      <button type="button" onclick="showPage('homework')">Bài tập của lớp</button>
+      <div class="mode-switch"><button id="practiceTab" onclick="creatingQuiz=false;showPage('home')">Ôn tập</button><button id="examTab" onclick="openExams()">Kiểm tra</button></div>
       <h2 id="subjectHeading">Chọn môn học</h2>
       <p id="subjectIntro"></p>
       <div id="subjectList" class="selection-grid"></div>
@@ -188,10 +198,11 @@
     </section>
 
     <section id="play" class="page" hidden>
-      <h2 id="quizTitle">Làm bài quiz</h2>
+      <div class="exam-head"><h2 id="quizTitle">Làm bài quiz</h2>
       <small id="draftNote"></small>
       <div class="play-meta"><span id="playPosition"></span><span>Thời gian <strong id="timer">00:00</strong></span></div>
       <progress id="playProgress" aria-label="Tiến độ làm bài" value="0" max="1"></progress>
+      <div id="examBar" hidden><button onclick="openQuestionSheet()">Danh sách câu</button><button onclick="reviewSubmission()">Nộp bài</button></div></div>
       <div id="questionArea"></div>
       <div id="answerFeedback" aria-live="polite"></div>
       <div class="study-actions">
@@ -199,14 +210,20 @@
         <button type="button" id="flag" onclick="flagged[questionIndex] = !flagged[questionIndex]; renderNavigation()">Đánh dấu</button>
         <button id="nextBtn" type="button" hidden>Câu tiếp theo</button>
       </div>
-      <details open><summary>Danh sách câu · Nền xanh nhạt là câu đã làm</summary>
+      <details id="practiceMap" open><summary>Danh sách câu · Nền xanh nhạt là câu đã làm</summary>
         <div id="questionMap" class="study-actions"></div>
       </details>
     </section>
 
+    <dialog id="examSheet" aria-labelledby="sheetTitle">
+      <button class="sheet-close" onclick="byId('examSheet').close()">Đóng</button>
+      <h2 id="sheetTitle">Danh sách câu</h2><p id="sheetSummary"></p>
+      <div id="sheetFilters" class="study-actions"></div><div id="sheetGrid"></div>
+      <div id="sheetControls" class="study-actions"></div>
+    </dialog>
     <section id="results" class="page" hidden>
       <h2>Kết quả bài làm</h2>
-      <div id="resultContent"></div>
+      <div id="resultContent"></div><div id="wrongHelp"></div>
       <button id="reviewCurrentBtn" type="button" hidden>Xem lại bài vừa làm</button>
       <div id="leaderboardWrap">
         <div id="leaderboard"></div>

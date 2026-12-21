@@ -11,7 +11,7 @@ function element(tag, text) {
   return node;
 }
 
-function sampleQuiz() {
+function sampleQuiz(exam = false) {
   previewMode = true;
   activeQuiz = { title: "Ôn nhanh • 5 câu THPT" };
   activeQuestions = [
@@ -23,7 +23,7 @@ function sampleQuiz() {
   ].map(([topic, prompt, answer, b, c, d, explanation]) => ({
     type: "multiple_choice", topic, prompt, answer, options: shuffle([answer, b, c, d]), explanation
   }));
-  beginQuiz();
+  beginQuiz(exam);
 }
 
 function optionLabel(option) {
@@ -52,39 +52,10 @@ function draftPrefix() {
   return "quiz-v2:" + (currentUser?.id || "guest") + ":" + selectedGrade + ":";
 }
 
-function saveDraft() {
-  if (!currentDraftKey) return;
-  try {
-    localStorage.setItem(currentDraftKey, JSON.stringify({
-      activeQuiz, activeQuestions, activeAssignment, questionResponses, questionIndex,
-      graded, flagged, startedAt, examMode, updated: Date.now()
-    }));
-  } catch {
-    byId("draftNote").textContent = "Thiết bị chưa lưu được bài dở. Hãy hoàn thành trước khi đóng trang.";
-  }
-}
-
-function showDrafts() {
-  const area = byId("resumeList");
-  area.replaceChildren();
-  if (!currentUser) return;
-  try {
-    const drafts = Object.keys(localStorage).filter(key => key.startsWith(draftPrefix()))
-      .map(key => [key, JSON.parse(localStorage.getItem(key))])
-      .sort((a, b) => b[1].updated - a[1].updated);
-    for (const [key, draft] of drafts) {
-      area.append(makeButton("Tiếp tục " + (draft.examMode ? "kiểm tra" : "ôn") + " · " +
-        draft.activeQuiz.title + " · Câu " + (draft.questionIndex + 1), () => resumeDraft(key)));
-    }
-  } catch {
-    area.append("Chưa đọc được bài dở trên thiết bị.");
-  }
-}
-
 function resumeDraft(key) {
   if (!key.startsWith(draftPrefix())) return;
-  const draft = JSON.parse(localStorage.getItem(key));
-  if (!draft) return showDrafts();
+  const draft = readDraft(key);
+  if (!draft) return;
   activeQuiz = draft.activeQuiz;
   activeQuestions = draft.activeQuestions;
   activeAssignment = draft.activeAssignment;
@@ -99,7 +70,12 @@ function draftKey(id, assignment, exam) {
 function beginQuiz(exam = false, draft = null) {
   if (previewMode) activeAssignment = null;
   examMode = exam;
-  currentDraftKey = previewMode || !currentUser ? "" : draftKey(activeQuiz.id, activeAssignment, exam);
+  currentDraftKey = previewMode ? "" : draftKey(activeQuiz.id, activeAssignment, exam);
+  attemptId = draft?.attemptId || crypto.randomUUID();
+  submitted = false;
+  draftReady = false;
+  byId("questionMap").replaceChildren();
+  setExamLayout(exam);
   questionIndex = draft?.questionIndex ?? 0;
   questionResponses = draft?.questionResponses ?? activeQuestions.map(() => null);
   flagged = draft?.flagged ?? [];
@@ -119,20 +95,30 @@ function beginQuiz(exam = false, draft = null) {
 function goToQuestion(index) {
   questionIndex = index;
   renderQuestion();
-  byId("quizTitle").scrollIntoView({ block: "nearest" });
+  if (examMode) window.scrollTo(0, 0);
+  else byId("quizTitle").scrollIntoView({ block: "nearest" });
 }
 
 function renderNavigation() {
   const nav = byId("questionMap");
-  nav.replaceChildren();
-  activeQuestions.forEach((q, i) => {
-    const filled = outcome(q, questionResponses[i]) !== "Bỏ trống";
-    const button = makeButton(String(i + 1) + (flagged[i] ? " ★" : ""), () => goToQuestion(i));
+  const rebuild = !examMode && nav.childElementCount !== activeQuestions.length;
+  if (examMode || rebuild) nav.replaceChildren();
+  const update = i => {
+    const filled = outcome(activeQuestions[i], questionResponses[i]) !== "Bỏ trống";
+    const button = nav.children[i] || makeButton("", () => goToQuestion(i));
+    button.textContent = String(i + 1) + (flagged[i] ? " ★" : "");
     button.classList.toggle("filled", filled);
     button.setAttribute("aria-current", String(i === questionIndex));
     button.setAttribute("aria-label", "Câu " + (i + 1) + (filled ? ", đã làm" : ", chưa xong") + (flagged[i] ? ", đã đánh dấu" : ""));
-    nav.append(button);
-  });
+    if (!button.parentNode) nav.append(button);
+  };
+  if (rebuild) activeQuestions.forEach((_, i) => update(i));
+  else if (!examMode) {
+    const previous = Number(nav.dataset.index);
+    if (previous !== questionIndex && activeQuestions[previous]) update(previous);
+    update(questionIndex);
+  }
+  nav.dataset.index = String(questionIndex);
   byId("previous").disabled = questionIndex === 0;
   byId("flag").textContent = flagged[questionIndex] ? "★ Bỏ đánh dấu" : "☆ Đánh dấu";
   const next = byId("nextBtn");
@@ -205,6 +191,7 @@ function renderQuestion() {
       result === "Sai" ? "Đáp án " + correctLabel(q) : "";
     feedback.append(element("strong", verdict + " " + detail));
     if (q.explanation) feedback.append(element("p", q.explanation));
+    if (result === "Sai" && !examMode) explainWrong({ ...q, response }, feedback, true);
   }
   renderNavigation();
 }
@@ -222,6 +209,7 @@ function nextQuestion() {
     return;
   }
   if (questionIndex < activeQuestions.length - 1) return goToQuestion(questionIndex + 1);
+  if (examMode) return reviewSubmission();
   const empty = activeQuestions.filter((q, i) => outcome(q, questionResponses[i]) === "Bỏ trống").length;
   if (confirm("Nộp bài? Còn " + empty + " câu chưa hoàn thành và " + flagged.filter(Boolean).length + " câu đánh dấu.")) finishQuiz();
 }

@@ -265,8 +265,9 @@ function createQuizCard(quiz, folders, folder) {
   card.append(element("small", info.filter(Boolean).join(" · ")));
   const actions = element("div", "");
   actions.className = "study-actions";
-  actions.append(makeButton("Ôn tập", () => startQuiz(quiz.id)),
-    makeButton("Kiểm tra", () => startQuiz(quiz.id, null, true)));
+  actions.append(testingLibrary
+    ? makeButton("Kiểm tra", () => examIntro(quiz.id, quiz.title, null, quiz.question_count))
+    : makeButton("Ôn tập", () => startQuiz(quiz.id)));
   if (folders.length) actions.append(placementPicker(quiz, folders, folder?.id || ""));
   card.append(actions);
   return card;
@@ -291,7 +292,7 @@ async function loadQuizzes() {
   const scope = { owner_id, class_code, subject };
   applySubjectDesign(byId("library"), subject);
   byId("libraryBack").textContent = currentFolder ? "← " + subjectName() : "← Đổi môn";
-  byId("libraryPath").textContent = "Lớp " + class_code + (currentFolder ? " · " + subjectName() : "");
+  byId("libraryPath").textContent = (testingLibrary ? "Kiểm tra · Lớp " : "Ôn tập · Lớp ") + class_code + (currentFolder ? " · " + subjectName() : "");
   byId("libraryHeading").textContent = currentFolder?.name || subjectName();
   byId("addFolder").hidden = Boolean(currentFolder);
   note.textContent = "Đang tải…";
