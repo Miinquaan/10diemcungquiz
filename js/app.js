@@ -75,6 +75,11 @@ let previewMode = false;
 let metafileRendererPromise = null;
 
 function showPage(pageId) {
+  if (pageId !== "play" && pageId !== "profile" && linkedQuizId()) {
+    const url = new URL(location.href);
+    url.searchParams.delete("quiz");
+    history.replaceState(history.state, "", url);
+  }
   if (pageId === "home" && currentUser && selectedGrade) pageId = "subjects";
   if (currentUser && !selectedGrade && !["profile", "home"].includes(pageId)) pageId = "profile";
   const target = document.getElementById(pageId);
@@ -324,6 +329,7 @@ async function saveProfile(event) {
   currentProfile = { display_name: displayName, class_name: className, setup_complete: true };
   selectedGrade = className;
   message.textContent = "";
+  if (linkedQuizId()) return openLinkedQuiz();
   showPage("subjects");
 }
 
@@ -354,6 +360,9 @@ async function loginGoogle() {
     return;
   }
 
+  if (linkedQuizId()) {
+    try { sessionStorage.setItem("pendingQuiz", linkedQuizId()); } catch {}
+  }
   const { error } = await db.auth.signInWithOAuth({
     provider: "google",
     options: { redirectTo: WEBSITE_URL }
@@ -751,6 +760,7 @@ async function saveTheoryQuiz(event) {
     const { error: questionError } = await db.from("quiz_questions").insert(rows);
     if (questionError) throw questionError;
     await confirmQuizSaved(quizId, message, destination);
+    if (scope !== "private") appendQuizLink(message, quizId, scope);
     generatedTheoryQuestions = [];
   } catch (error) {
     // Không để lại quiz rỗng: nếu câu hỏi lỗi sau khi tạo quiz, xoá quiz vừa tạo.
@@ -789,7 +799,7 @@ function renderBiologyCreateForm() {
 
       <label for="biologyOutlineFile">Tệp đề cương trắc nghiệm và đúng/sai</label>
       <input id="biologyOutlineFile" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
-      <p class="form-help">Trong .docx, gạch chân chữ A–D hoặc nội dung đáp án đúng. Với PDF có chữ, dùng công cụ chú thích gạch chân hoặc dấu *. Với Word, ảnh đi kèm từng câu được giữ lại trong quiz; ảnh EMF/WMF được chuyển sang PNG chỉ để trình duyệt hiển thị, đồng thời vẫn lưu bản gốc. Tệp .doc cũ cần được lưu lại thành .docx trước khi tải.</p>
+      <p class="form-help">Trong Word (.docx), có thể tô sáng (Highlight) chữ cái hoặc nội dung đáp án đúng. Chỉ tô một lựa chọn cho câu trắc nghiệm. Với câu đúng/sai, tô các ý đúng. Bảng đáp án, gạch chân và dấu * được ưu tiên hơn màu tô trong cùng câu. Với PDF có chữ, dùng công cụ chú thích gạch chân hoặc dấu *. Với Word, ảnh đi kèm từng câu được giữ lại trong quiz; ảnh EMF/WMF được chuyển sang PNG chỉ để trình duyệt hiển thị, đồng thời vẫn lưu bản gốc. Tệp .doc cũ cần được lưu lại thành .docx trước khi tải.</p>
 
       <div id="biologyScanSummary" class="scan-summary" hidden></div>
       <label for="biologyLessonSelect">Tạo quiz cho bài</label>
@@ -833,6 +843,12 @@ function wordUnderline(properties, ns) {
   return !/^(none|false|0|off)$/i.test(line.getAttributeNS(ns, "val") || "single");
 }
 
+function wordHighlight(properties, ns) {
+  const mark = properties && directChildren(properties, "highlight")[0];
+  if (!mark) return undefined;
+  return /^(?:black|blue|cyan|green|magenta|red|yellow|white|dark(?:blue|cyan|green|magenta|red|yellow|gray)|lightGray)$/i.test(mark.getAttributeNS(ns, "val"));
+}
+
 function markedParagraph(paragraph, styles = new Map()) {
   const namespace =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -862,8 +878,11 @@ function markedParagraph(paragraph, styles = new Map()) {
     }
     const properties = directChildren(run, "rPr")[0];
     const style = properties && directChildren(properties, "rStyle")[0]?.getAttributeNS(namespace, "val");
-    const underlined = wordUnderline(properties, namespace) ?? styles.get(style);
-    return underlined && text.trim() ? `[[U]]${text}[[/U]]` : text;
+    const format = styles.get(style);
+    const underlined = wordUnderline(properties, namespace) ?? format?.underline;
+    if (underlined && text.trim()) return "[[U]]" + text + "[[/U]]";
+    const highlighted = wordHighlight(properties, namespace) ?? format?.highlight;
+    return highlighted && text.trim() ? "[[H]]" + text + "[[/H]]" : text;
   }).join("").replace(/\s+/g, " ").trim();
 }
 
@@ -898,7 +917,7 @@ function paragraphImageIds(paragraph) {
 }
 
 function withoutMarks(text) {
-  return text.replace(/\[\[\/?U\]\]/g, "").replace(/\s+/g, " ").trim();
+  return text.replace(/\[\[\/?[UH]\]\]/g, "").replace(/\s+/g, " ").trim();
 }
 
 function lessonTitle(text) {
@@ -1036,19 +1055,26 @@ function parseBiologyBlocks(paragraphs) {
 function markedTextState(marked) {
   let plain = "";
   const underlined = [];
-  let isUnderlined = false;
-  const tokens = marked.split(/(\[\[U\]\]|\[\[\/U\]\])/);
-  tokens.forEach(token => {
-    if (token === "[[U]]") {
-      isUnderlined = true;
-    } else if (token === "[[/U]]") {
-      isUnderlined = false;
-    } else {
-      plain += token;
-      for (let i = 0; i < token.length; i++) underlined.push(isUnderlined && /\S/.test(token[i]));
+  const highlighted = [];
+  let active = "";
+  for (const token of marked.split(/(\[\[\/?[UH]\]\])/)) {
+    if (/^\[\[\/?[UH]\]\]$/.test(token)) {
+      active = token.startsWith("[[/") ? "" : token[2];
+      continue;
     }
-  });
-  return { plain, underlined };
+    plain += token;
+    for (let i = 0; i < token.length; i++) {
+      underlined.push(active === "U" && /\S/.test(token[i]));
+      highlighted.push(active === "H" && /\S/.test(token[i]));
+    }
+  }
+  return { plain, underlined, highlighted };
+}
+
+// A highlight can also be a study note. Prefer existing marks for the whole question.
+function applyWordHighlights(options, highlights) {
+  if (options.some(option => option.correct)) return;
+  for (const option of options) option.correct = highlights.has(option.key);
 }
 
 function parseBiologyChoice(marked, answerKey) {
@@ -1072,6 +1098,7 @@ function parseBiologyChoice(marked, answerKey) {
   const first = labelOffset(matches[0]);
   const prompt = clean.slice(0, first)
     .replace(/^(?:Câu\s*)?\d+\s*[.):]?\s*/i, "").trim();
+  const highlights = new Set();
   const options = matches.slice(0, 4).map((match, index) => {
     const start = labelOffset(match);
     const end = index < 3
@@ -1080,10 +1107,12 @@ function parseBiologyChoice(marked, answerKey) {
     const key = match[3];
     const text = clean.slice(start, end)
       .replace(/^\*?[A-D]\s*[.):]\s*/i, "").trim();
+    if (state.highlighted.slice(start, end).some(Boolean)) highlights.add(key);
     const hasUnderline = state.underlined.slice(start, end).some(Boolean);
     if (answerKey) return { key, text, correct: key === answerKey };
     return { key, text: text.replace(/^\*\s*|\s*\*$/g, ""), correct: hasUnderline || Boolean(match[2]) || /^\*|\*$/.test(text) };
   });
+  applyWordHighlights(options, highlights);
   options.sort((a, b) => a.key.localeCompare(b.key));
   const correct = options.filter(option => option.correct).map(option => option.key);
   return prompt && options.every(option => option.text) && correct.length === 1
@@ -1095,6 +1124,7 @@ function parseBiologyTrueFalse(lines) {
   const first = withoutMarks(lines[0] || "")
     .replace(/^(?:Câu\s*)?\d+\s*[.):]?\s*/i, "").trim();
   const context = [first];
+  const highlights = new Set();
   const assertions = [];
 
   lines.slice(1).forEach(line => {
@@ -1104,6 +1134,7 @@ function parseBiologyTrueFalse(lines) {
       if (!assertions.length && clean) context.push(clean);
       return;
     }
+    if (line.includes("[[H]]")) highlights.add(match[2].toLowerCase());
     assertions.push({
       key: match[2].toLowerCase(),
       text: match[3].replace(/^\*\s*|\s*\*$/g, "").trim(),
@@ -1111,6 +1142,7 @@ function parseBiologyTrueFalse(lines) {
     });
   });
 
+  applyWordHighlights(assertions, highlights);
   return first && assertions.map(item => item.key).join("") === "abcd"
     ? {
       type: "true_false",
@@ -1137,7 +1169,10 @@ async function parseBiologyDocx(file) {
     const doc = new DOMParser().parseFromString(await styleFile.async("text"), "application/xml");
     for (const style of doc.getElementsByTagNameNS(namespace, "style")) {
       const properties = directChildren(style, "rPr")[0];
-      styles.set(style.getAttributeNS(namespace, "styleId"), wordUnderline(properties, namespace));
+      styles.set(style.getAttributeNS(namespace, "styleId"), {
+        underline: wordUnderline(properties, namespace),
+        highlight: wordHighlight(properties, namespace)
+      });
     }
   }
   // Resolve Word list labels without numbering unrelated lists or blank section breaks.
@@ -1335,7 +1370,7 @@ async function readBiologyOutlineFile(event) {
     if (skipped.length) {
       const details = document.createElement("details");
       const label = document.createElement("summary");
-      label.textContent = "Không đọc được " + skipped.length + " câu. Kiểm tra các lựa chọn và đáp án";
+      label.textContent = "Bỏ qua " + skipped.length + " câu. Kiểm tra lựa chọn bị thiếu hoặc có nhiều đáp án được đánh dấu.";
       details.append(label);
       for (const item of skipped) {
         const row = document.createElement("p");
@@ -1345,7 +1380,7 @@ async function readBiologyOutlineFile(event) {
       summary.append(details);
       summary.hidden = false;
     }
-    if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Hãy gạch chân đáp án đúng trong Word hoặc đánh dấu bằng dấu * trước đáp án.");
+    if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Hãy tô sáng hoặc gạch chân đáp án đúng trong Word hoặc đánh dấu bằng dấu * trước đáp án.");
     select.replaceChildren(new Option("Chọn bài", ""));
     scannedBiologyLessons.forEach(item => {
       const multiple = item.questions.filter(q => q.type === "multiple_choice").length;
@@ -1478,6 +1513,7 @@ async function saveBiologyQuiz(event) {
       .insert(await biologyQuestionRows(quiz.id));
     if (questionsError) throw questionsError;
     await confirmQuizSaved(quiz.id, message, destination);
+    if (scope !== "private") appendQuizLink(message, quiz.id, scope);
   } catch (error) {
     message.textContent = `Không thể lưu quiz: ${error.message}`;
   } finally {
@@ -1902,6 +1938,7 @@ async function saveNewQuiz(event) {
     if (wordsError) throw wordsError;
 
     await confirmQuizSaved(quiz.id, message, destination);
+    if (scope !== "private") appendQuizLink(message, quiz.id, scope);
   } catch (error) {
     message.textContent = `Không thể lưu quiz: ${error.message}`;
   } finally {
@@ -1975,10 +2012,74 @@ function makeQuestions(words, quiz) {
   });
 }
 
-async function startQuiz(quizId, assignment = null, exam = Boolean(assignment)) {
+function linkedQuizId() {
+  return new URL(location.href).searchParams.get("quiz");
+}
+
+function openLinkedQuiz() {
+  return startQuiz(linkedQuizId(), null, false, true);
+}
+
+function appendQuizLink(container, id, scope) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set("quiz", id);
+  const field = document.createElement("input");
+  field.type = "text";
+  field.readOnly = true;
+  field.value = url.href;
+  field.hidden = true;
+  field.setAttribute("aria-label", "Liên kết làm quiz");
+  field.addEventListener("click", () => field.select());
+  const note = document.createElement("span");
+  note.setAttribute("role", "status");
+  const audience = scope === "shared" ? "Khách có thể làm bài." : "Cần đăng nhập đúng lớp.";
+  note.textContent = " " + audience;
+  const copy = makeButton("Sao chép link", async () => {
+    field.hidden = false;
+    try {
+      await navigator.clipboard.writeText(field.value);
+      note.textContent = " Đã sao chép. " + audience;
+    } catch {
+      field.focus();
+      field.select();
+      note.textContent = " Hãy sao chép đường dẫn đã chọn. " + audience;
+    }
+  });
+  container.append(copy, note, field);
+}
+
+// Supabase can cap each response. Page by a stable key and never start a partial quiz.
+async function loadQuizRows(quiz) {
+  const english = quiz.subject === "english";
+  const rows = [];
+  let total;
+  do {
+    const columns = english ? "english,vietnamese,example"
+      : studyColumns("question_type,prompt,options,correct_answers,image_data,sort_order", "topic,explanation");
+    let query = db.from(english ? "vocabulary" : "quiz_questions")
+      .select(columns, rows.length ? {} : { count: "exact" })
+      .eq("quiz_id", quiz.id);
+    if (!english) query = query.order("sort_order");
+    const { data, error, count } = await query.order("id").range(rows.length, rows.length + 199);
+    if (!english && studySchema && !rows.length && ["42703", "PGRST204"].includes(error?.code)) {
+      studySchema = false;
+      return loadQuizRows(quiz);
+    }
+    if (error) throw error;
+    if (!rows.length) total = count ?? quiz.question_count;
+    if (!data?.length) break;
+    rows.push(...data);
+  } while (rows.length < total);
+  if (rows.length < total || rows.length < quiz.question_count) {
+    throw new Error("Chưa tải đủ câu hỏi. Hãy thử lại hoặc liên hệ người tạo quiz.");
+  }
+  return rows;
+}
+
+async function startQuiz(quizId, assignment = null, exam = Boolean(assignment), fromLink = false) {
   const key = draftKey(quizId, assignment, exam);
   try {
-    if (currentUser && localStorage.getItem(key)) return resumeDraft(key);
+    if (!fromLink && currentUser && localStorage.getItem(key)) return resumeDraft(key);
   } catch {
     // Vẫn cho làm bài nếu trình duyệt chặn bộ nhớ cục bộ.
   }
@@ -1998,37 +2099,46 @@ async function startQuiz(quizId, assignment = null, exam = Boolean(assignment)) 
   byId("answerFeedback").replaceChildren();
   byId("previous").disabled = true;
   byId("flag").disabled = true;
+  document.getElementById("quizTitle").textContent = "Làm bài quiz";
+  document.getElementById("playPosition").textContent = "";
+  document.getElementById("playProgress").value = 0;
+  document.getElementById("timer").textContent = "00:00";
   document.getElementById("questionArea").textContent = "Đang tải câu hỏi...";
 
   try {
+    if (!db) throw new Error("Không thể kết nối dịch vụ quiz.");
+    if (fromLink && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(quizId)) {
+      throw new Error("Liên kết quiz không hợp lệ.");
+    }
     const { data: quiz, error: quizError } = await db
       .from("quizzes")
       .select(
-        "id,title,description,subject,question_count,question_types,visibility,status,owner_id"
+        "id,title,description,subject,question_count,question_types,visibility,status,owner_id,share_scope,class_code"
       )
       .eq("id", quizId)
       .single();
 
+    if (quizError?.code === "PGRST116") throw new Error("Quiz đã bị xóa hoặc bạn chưa có quyền xem.");
     if (quizError) throw quizError;
 
     const isPublic =
       quiz.visibility === "public" && quiz.status === "published";
 
+    if (fromLink && !isPublic) throw new Error("Quiz này không còn được chia sẻ.");
+    if (fromLink && quiz.share_scope !== "shared" && currentUser?.id !== quiz.owner_id &&
+        (!currentUser || !currentProfile?.class_name || currentProfile.class_name !== quiz.class_code)) {
+      throw new Error("Quiz của lớp yêu cầu đăng nhập bằng tài khoản thuộc đúng lớp.");
+    }
     if (!isPublic && currentUser?.id !== quiz.owner_id) {
       throw new Error("Bạn không có quyền truy cập quiz này.");
     }
 
+    const rows = await loadQuizRows(quiz);
+    if (fromLink && linkedQuizId() !== quizId) return;
     previewMode = false;
     activeQuiz = quiz;
-
     if (quiz.subject !== "english") {
-      const { data: rows, error: questionsError } = await db
-        .from("quiz_questions")
-        .select(studyColumns("question_type,prompt,options,correct_answers,image_data,sort_order", "topic,explanation"))
-        .eq("quiz_id", quizId)
-        .order("sort_order");
-      if (questionsError) throw questionsError;
-      activeQuestions = (rows || []).map(row => ({
+      activeQuestions = rows.map(row => ({
         type: row.question_type,
         prompt: row.prompt,
         topic: row.topic || quiz.description || quiz.title, explanation: row.explanation,
@@ -2037,19 +2147,37 @@ async function startQuiz(quizId, assignment = null, exam = Boolean(assignment)) 
         images: row.image_data || []
       }));
     } else {
-      const { data: words, error: wordsError } = await db
-        .from("vocabulary")
-        .select("english,vietnamese,example")
-        .eq("quiz_id", quizId);
-      if (wordsError) throw wordsError;
-      activeQuestions = makeQuestions(words || [], quiz);
+      activeQuestions = makeQuestions(rows, quiz);
     }
 
     if (!activeQuestions.length) throw new Error("Quiz chưa có câu hỏi.");
+    if (activeQuestions.length < quiz.question_count) {
+      throw new Error("Quiz không đủ câu hỏi hợp lệ. Hãy liên hệ người tạo quiz.");
+    }
+    if (fromLink) {
+      document.getElementById("quizTitle").textContent = quiz.title;
+      document.getElementById("playPosition").textContent = activeQuestions.length + " câu";
+      const info = document.createElement("p");
+      info.textContent = currentUser ? "Sẵn sàng làm bài." : "Bạn đang làm bài với tư cách khách. Đăng nhập trước khi bắt đầu nếu muốn lưu kết quả.";
+      document.getElementById("questionArea").replaceChildren(info, makeButton("Bắt đầu làm bài", () => {
+        try {
+          if (currentUser && localStorage.getItem(key)) return resumeDraft(key);
+        } catch {}
+        beginQuiz(exam);
+      }));
+      return;
+    }
     beginQuiz(exam);
   } catch (error) {
+    if (fromLink && linkedQuizId() !== quizId) return;
     document.getElementById("questionArea").textContent =
       `Không mở được quiz: ${error.message}`;
+    if (fromLink) {
+      const actions = document.createElement("p");
+      if (!currentUser) actions.append(makeButton("Đăng nhập Google", loginGoogle), " ");
+      actions.append(makeButton("Về trang chủ", () => showPage("home")));
+      document.getElementById("questionArea").append(actions);
+    }
   }
 }
 
@@ -2377,6 +2505,9 @@ async function loadMyQuizzes() {
       card.appendChild(makeButton("Làm thử", () => startQuiz(quiz.id)));
       card.appendChild(makeButton("Chỉnh sửa", () => editMyQuiz(card, quiz)));
       card.appendChild(makeButton("Xóa", () => deleteMyQuiz(quiz, card)));
+      if (quiz.visibility === "public" && quiz.status === "published") {
+        appendQuizLink(card, quiz.id, quiz.share_scope);
+      }
       area.appendChild(card);
     });
     searchQuizCards(area, "Tìm quiz theo tên hoặc mô tả");
@@ -2634,5 +2765,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     selectedGrade = classCode;
     openCreate();
   });
+  try {
+    const pending = sessionStorage.getItem("pendingQuiz");
+    sessionStorage.removeItem("pendingQuiz");
+    if (currentUser && pending && !linkedQuizId()) {
+      const url = new URL(location.href);
+      url.searchParams.set("quiz", pending);
+      history.replaceState(history.state, "", url);
+    }
+  } catch {}
+  const id = linkedQuizId();
+  if (id && (!currentUser || selectedGrade)) return openLinkedQuiz();
   showPage(currentUser ? (selectedGrade ? "subjects" : "profile") : "home");
 });
+
