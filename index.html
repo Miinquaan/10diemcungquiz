@@ -14,9 +14,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" async></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="js/app.js?v=3" defer></script>
-  <script src="js/study.js?v=5" defer></script>
+  <script src="js/study.js?v=6" defer></script>
   <script src="js/folders.js?v=3" defer></script>
-  <script src="js/session.js" defer></script>
+  <script src="js/session.js?v=6" defer></script>
   <link rel="stylesheet" href="css/exam.css">
   <link rel="stylesheet" href="css/dashboard.css">
   <script src="js/dashboard.js?v=3" defer></script>
@@ -248,6 +248,7 @@
       <div class="study-actions">
         <button type="button" id="previous" onclick="goToQuestion(questionIndex - 1)">Câu trước</button>
         <button type="button" id="flag" onclick="flagged[questionIndex] = !flagged[questionIndex]; renderNavigation()">Đánh dấu</button>
+        <button type="button" id="restartPractice" hidden onclick="confirmPracticeRestart()">Làm lại quiz</button>
         <button id="nextBtn" type="button" hidden>Câu tiếp theo</button>
       </div>
       <details id="practiceMap" open><summary>Danh sách câu · Nền xanh nhạt là câu đã làm</summary>

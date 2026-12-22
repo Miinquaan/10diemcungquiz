@@ -114,6 +114,7 @@ function beginQuiz(exam = false, draft = null) {
   draftReady = false;
   byId("questionMap").replaceChildren();
   setExamLayout(exam);
+  if (byId("restartPractice")) byId("restartPractice").hidden = exam || Boolean(activeAssignment);
   questionIndex = draft?.questionIndex ?? 0;
   questionResponses = draft?.questionResponses ?? activeQuestions.map(() => null);
   flagged = draft?.flagged ?? [];
@@ -128,6 +129,23 @@ function beginQuiz(exam = false, draft = null) {
   tick();
   timerInterval = setInterval(tick, 1000);
   renderQuestion();
+}
+
+function confirmPracticeRestart() {
+  if (examMode || activeAssignment || submitted || byId("play").hidden) return;
+  const previousId = attemptId;
+  const key = currentDraftKey;
+  showSheet("Làm lại quiz từ đầu?");
+  byId("sheetSummary").textContent = "Bạn sẽ làm lại cùng bộ câu hỏi theo thứ tự mới. Web sẽ xóa câu trả lời và các đánh dấu của lượt này, đặt lại đồng hồ và không ghi điểm lượt này.";
+  const close = () => byId("examSheet").close();
+  byId("sheetControls").append(makeButton("Tiếp tục làm bài", close), makeButton("Làm lại từ đầu", () => {
+    close();
+    if (examMode || activeAssignment || submitted || previousId !== attemptId || key !== currentDraftKey) return;
+    if (key && !key.startsWith(draftPrefix())) return;
+    if (key) clearDraft(key, previousId);
+    beginQuiz(false);
+    byId("quizTitle").scrollIntoView({block:"nearest"});
+  }));
 }
 
 function goToQuestion(index) {

@@ -22,6 +22,7 @@ function setExamLayout(on) {
 
 function resetExamLayout() {
   setExamLayout(false);
+  if (byId("restartPractice")) byId("restartPractice").hidden = true;
   byId("examSheet").close();
 }
 
