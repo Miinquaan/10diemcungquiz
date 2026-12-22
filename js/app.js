@@ -107,9 +107,9 @@ function showPage(pageId) {
 
   if (pageId === "home") showDrafts("guestDrafts");
   dashboardPage(pageId);
-  if (pageId === "profile") renderProfile();
+  if (pageId === "profile") return renderProfile();
   if (pageId === "classes") renderClasses();
-  if (pageId === "subjects") renderSubjects();
+  if (pageId === "subjects") return renderSubjects();
   if (pageId === "library") loadQuizzes();
   if (pageId === "create") renderCreateForm();
   if (pageId === "myQuizzes") loadMyQuizzes();
@@ -2751,7 +2751,7 @@ async function grantTeacher(event) {
   message.textContent = error ? `Không cấp được quyền: ${error.message}` : "Đã cấp quyền giáo viên.";
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
+async function initializeApp() {
   document.getElementById("adminMenuToggle").addEventListener("click", event => {
     const open = document.body.classList.toggle("admin-menu-open");
     event.currentTarget.setAttribute("aria-expanded", String(open));
@@ -2802,6 +2802,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (readDraft(key)) return resumeDraft(key);
   }
   if (id && (!currentUser || selectedGrade)) return openLinkedQuiz();
-  showPage(currentUser ? (selectedGrade ? "subjects" : "profile") : "home");
+  return showPage(currentUser ? (selectedGrade ? "subjects" : "profile") : "home");
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  const startup = document.getElementById("startup");
+  try {
+    await initializeApp();
+    startup.remove();
+  } catch (error) {
+    console.error(error);
+    startup.classList.add("failed");
+    startup.querySelector("p").textContent = "Không tải được trang. Vui lòng thử lại.";
+    startup.querySelector("button").hidden = false;
+  }
 });
 

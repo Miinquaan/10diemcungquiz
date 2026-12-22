@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, interactive-widget=resizes-content, initial-scale=1">
   <title>Quiz học tập</title>
+  <style>
+    /* Keep the navigation and guest page out of the first paint and tab order. */
+    #startup ~ * { display: none !important; }
+  </style>
   <link rel="stylesheet" href="css/style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
@@ -18,6 +22,18 @@
   <script src="js/outline.js" defer></script>
 </head>
 <body>
+  <div id="startup">
+    <p role="status">Đang tải lại…</p>
+    <button type="button" hidden onclick="location.reload()">Thử lại</button>
+    <noscript>Hãy bật JavaScript và tải lại trang để sử dụng quiz.</noscript>
+  </div>
+  <script>
+    // Also offer recovery if a deferred script stalls before DOMContentLoaded.
+    setTimeout(() => {
+      const retry = document.querySelector("#startup button");
+      if (retry) retry.hidden = false;
+    }, 12000);
+  </script>
   <header class="site-header">
     <div class="site-brand">
       <h1><button type="button" class="brand-home" onclick="creatingQuiz = false; showPage('home')">QUIZ HỌC TẬP<span class="tagline">Học cùng lớp từ đề cương</span></button></h1>
@@ -125,7 +141,7 @@
       <h2>Cấp quyền giáo viên</h2><p>Nhập mã tài khoản của giáo viên đã đăng nhập web.</p>
       <form id="teacherGrantForm" class="quiz-form"><label for="teacherUserId">Mã tài khoản</label><input id="teacherUserId" required><button type="submit">Cấp quyền</button><p id="teacherGrantMessage" aria-live="polite"></p></form>
     </section>
-    <section id="home" class="page">
+    <section id="home" class="page" hidden>
       <h2>Chào mừng đến Quiz học tập</h2>
       <p>Thử sức với 5 câu THPT hoặc đăng nhập để học cùng lớp.</p>
       <button type="button" onclick="sampleQuiz()">Ôn thử 5 câu</button>

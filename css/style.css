@@ -12,6 +12,33 @@
 
 * { box-sizing: border-box; }
 
+#startup {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px;
+  color: var(--primary-dark);
+  background: var(--background);
+  text-align: center;
+}
+#startup p { margin: 0; font-size: 1.125rem; font-weight: 600; }
+#startup p::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 16px;
+  border: 4px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: startup-spin .9s linear infinite;
+}
+#startup button[hidden], #startup.failed p::before { display: none; }
+@keyframes startup-spin { to { transform: rotate(360deg); } }
+
 body {
   margin: 0;
   min-width: 320px;
