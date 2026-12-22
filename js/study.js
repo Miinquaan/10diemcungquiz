@@ -72,7 +72,22 @@ function shuffleQuizQuestions(questions) {
   const last = [];
   for (const question of questions) {
     if (question.type !== "true_false") {
-      first.push(question);
+      const shuffled = shuffle(question.options);
+      // Vocabulary and sample quizzes store the answer as the option text.
+      if (typeof shuffled[0] === "string") {
+        first.push({ ...question, options: shuffled });
+        continue;
+      }
+      // Map original keys before relabelling, including when two texts match.
+      const answer = [];
+      const options = shuffled.map((option, index) => {
+        const key = String.fromCharCode(65 + index);
+        if (question.answer.includes(option.key)) answer.push(key);
+        return { ...option, key };
+      });
+      const copy = { ...question, options, answer };
+      if (question.correct_answers) copy.correct_answers = answer;
+      first.push(copy);
       continue;
     }
     // Grade by position, but keep the displayed keys in a, b, c, d order.
