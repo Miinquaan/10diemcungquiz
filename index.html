@@ -13,6 +13,9 @@
   <script src="js/folders.js" defer></script>
   <script src="js/session.js" defer></script>
   <link rel="stylesheet" href="css/exam.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <script src="js/dashboard.js" defer></script>
+  <script src="js/outline.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -41,13 +44,27 @@
     <p class="admin-nav-group">Quản lý</p>
     <button id="teacherAdminNav" type="button" class="admin-nav-item" data-admin-page="teacherAdmin" onclick="showPage('teacherAdmin')" hidden><span class="admin-nav-icon" aria-hidden="true">♙</span><span>Cấp quyền giáo viên</span></button>
     <button id="aiAdminNav" type="button" class="admin-nav-item" data-admin-page="aiAdmin" onclick="showPage('aiAdmin')" hidden><span class="admin-nav-icon" aria-hidden="true">▥</span><span>Thống kê AI</span></button>
+    <button type="button" class="admin-nav-item" data-admin-page="quizAdmin" onclick="showPage('quizAdmin')"><span class="admin-nav-icon" aria-hidden="true">▤</span>Quản lý quiz</button>
     <div id="adminTeacherGroup" hidden>
       <p class="admin-nav-group">Giáo viên</p>
       <button type="button" class="admin-nav-item" data-admin-page="teacher" onclick="showPage('teacher')"><span class="admin-nav-icon" aria-hidden="true">▤</span><span>Giao bài tập</span></button>
     </div>
   </aside>
 
+  <div id="mobileTabs" hidden aria-label="Điều hướng nhanh" role="navigation">
+    <button data-to="subjects" onclick="creatingQuiz=false;showPage('home')">Trang chủ</button>
+    <button data-to="homework" onclick="openExams()">Kiểm tra</button>
+    <button data-to="create" aria-label="Tạo quiz" onclick="openCreate()">+</button>
+    <button data-to="history" onclick="showPage('history')">Lịch sử</button>
+    <button data-to="profile" onclick="mobileAccount()">Cá nhân</button>
+  </div>
+  <dialog id="mobileAccount" aria-label="Cá nhân"><form method="dialog"><button class="back-link">Đóng</button></form><div></div></dialog>
   <main>
+    <section id="quizAdmin" class="page" hidden>
+      <h2>Quản lý quiz đã xuất bản</h2>
+      <form id="adminSearch"><input aria-label="Tìm quiz theo tên, lớp hoặc người đăng" maxlength="120" placeholder="Tên quiz, lớp, tên hoặc mã người đăng"><button>Tìm</button></form>
+      <div id="adminList" class="card-list" aria-live="polite"></div>
+    </section>
     <div id="syncNotice" role="status" hidden></div>
     <section id="aiAdmin" class="page" hidden>
       <h2>Thống kê tạo quiz AI</h2>
@@ -140,7 +157,13 @@
 
     <section id="subjects" class="page" hidden>
       <button type="button" class="back-link" onclick="showProfile()">Đổi tên hoặc lớp</button>
+      <div id="homeIntro" hidden>
+        <p id="greeting"></p>
+        <label class="quick-search"><input type="search" id="homeQuery" aria-label="Tìm quiz hoặc môn học" placeholder="Tìm quiz hoặc môn học…" autocomplete="off"></label>
+        <div class="card-list" id="quickMatches" aria-live="polite"></div>
+      </div>
       <div id="resumeList" class="study-actions"></div>
+      <div id="dueSoon" hidden></div>
       <div class="mode-switch"><button id="practiceTab" onclick="creatingQuiz=false;showPage('home')">Ôn tập</button><button id="examTab" onclick="openExams()">Kiểm tra</button></div>
       <h2 id="subjectHeading">Chọn môn học</h2>
       <p id="subjectIntro"></p>

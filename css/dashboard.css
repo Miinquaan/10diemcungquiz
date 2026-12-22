@@ -1,0 +1,47 @@
+#mobileTabs,[hidden]#mobileTabs,#subjectList button[hidden],#homeIntro[hidden],#dueSoon[hidden],#quizAdmin[hidden] {display:none}
+#homeIntro,#dueSoon,#resumeList:not(:empty) {margin-bottom:18px}
+#greeting {font-weight:700;font-size:1.24rem;color:#12346d;margin:0 0 10px;overflow-wrap:anywhere}
+.quick-search input {background:#f5f8ff;border-color:#cddbf4;border-radius:14px;padding:14px}
+#dueSoon,#resumeList:not(:empty) {padding:14px;background:#eff5ff;border-radius:16px}
+#resumeList {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr))}
+#dueSoon button,#resumeList button {display:block;width:100%;text-align:left;overflow-wrap:anywhere}
+#resumeList button {color:white;background:#173e92}
+#resumeList progress {display:block;width:100%;accent-color:#73dfc4;height:9px;margin-top:9px}
+#dueSoon h3 {font-size:1rem;margin:0 0 6px}
+#dueSoon button {color:#15346c;background:white;margin-top:5px}
+#dueSoon small {display:block;color:#8e460c}
+#mobileAccount {border:none;border-radius:20px;padding:20px;width:min(90vw,400px)}
+#mobileAccount::backdrop {background:#10295566}
+#mobileAccount div button {width:100%;margin-top:8px}
+#quizAdmin label,#lessonExplanations label {display:block;margin:10px 0;font-weight:600}
+#adminSearch {display:flex;gap:8px;margin:12px 0}
+#adminSearch input {min-width:0}
+#adminList article,#lessonExplanations details,#biologyScanSummary {overflow-wrap:anywhere}
+#adminList textarea,#lessonExplanations textarea {width:100%;padding:10px;border:1px solid #a9bad8;border-radius:10px;min-height:78px}
+#biologyLessonSelect {min-height:138px}
+#lessonExplanations details,#biologyScanSummary details {padding:10px;border:1px solid #d4e0f6;border-radius:12px;background:white}
+#lessonExplanations summary {font-weight:600}
+#lessonExplanations summary small {color:#b34b13}
+#lessonExplanations img {max-width:100%;max-height:240px}
+#lessonExplanations button,#biologyScanSummary button {margin:6px 6px 0 0}
+#lessonPicker label {display:flex;align-items:center;gap:9px;padding:10px;background:white;border:1px solid #d5e0f0;border-radius:10px;margin:6px 0;cursor:pointer}
+#lessonPicker label:has(:checked) {border-color:#1b53c9;background:#edf4ff;color:#123988}
+#lessonPicker input {flex:none;width:19px;height:19px}
+@media(max-width:700px){
+  body.with-tabs:not(.taking-exam) {padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  body.with-tabs .site-header nav button:not(#adminMenuToggle),body.with-tabs .tagline {display:none}
+  body.with-tabs .site-header {justify-content:space-between;padding:10px 15px}
+  body.with-tabs:not(.taking-exam) #mobileTabs:not([hidden]) {display:grid;grid-template-columns:1fr 1fr 48px 1fr 1fr;position:fixed;bottom:0;left:0;right:0;z-index:10;gap:2px;padding:8px 5px max(8px,env(safe-area-inset-bottom));background:white;box-shadow:0 -4px 20px #18386210;border-top:1px solid #d9e5f7}
+  #mobileTabs button {padding:4px 1px;font-size:clamp(12px,3.5vw,15px);min-width:0;background:white;color:#415678;line-height:1.25;min-height:46px}
+  #mobileTabs [aria-current=page] {background:#e7efff;color:#1645b4;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+  #mobileTabs [data-to=create] {color:white;font-size:1.65rem;background:#1649b5;border-radius:16px}
+  #subjects>.back-link {display:none}
+  #subjectList {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  #subjectList .subject-card {min-height:116px}
+  #subjects {padding:16px}
+  #subjectHeading {font-size:1.18rem}
+  #subjectIntro {margin:4px 0 12px}
+  #homeIntro,#resumeList:not(:empty),#dueSoon {margin-bottom:12px}
+  #quickMatches .quiz-card {padding:12px}
+  #homeQuery {font-size:16px}
+}

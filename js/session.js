@@ -130,8 +130,14 @@ function showDrafts(id, exam) {
     for (const key of Object.keys(localStorage).filter(k => k.startsWith(draftPrefix()))) {
       const draft = readDraft(key);
       if (!draft || (exam !== undefined && draft.examMode !== exam)) continue;
-      area.append(makeButton("Tiếp tục · " + draft.activeQuiz.title + " · Câu " + (draft.questionIndex + 1),
-        () => resumeDraft(key)));
+      const resume = makeButton("Tiếp tục · " + draft.activeQuiz.title + " · Câu " + (draft.questionIndex + 1) + "/" + draft.activeQuestions.length,
+        () => resumeDraft(key));
+      const progress = document.createElement("progress");
+      progress.max = draft.activeQuestions.length;
+      progress.value = draft.activeQuestions.filter((q,i) => outcome(q,draft.questionResponses[i]) !== "Bỏ trống").length;
+      progress.setAttribute("aria-label", "Số câu đã làm");
+      resume.append(progress);
+      area.append(resume);
     }
   } catch { area.textContent = "Không đọc được bài dở."; }
 }

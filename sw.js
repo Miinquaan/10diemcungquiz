@@ -1,6 +1,6 @@
 // Network first. Cache only the public shell, never auth redirects, quizzes or API responses.
 const cacheName = "vocab-shell-v1";
-const shell = ["index.html", "css/style.css", "css/exam.css", "js/app.js", "js/session.js", "js/study.js", "js/folders.js"];
+const shell = ["index.html", "css/style.css", "css/exam.css", "css/dashboard.css", "js/app.js", "js/session.js", "js/study.js", "js/folders.js", "js/dashboard.js", "js/outline.js"];
 const sdk = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
 const urls = shell.map(path => new URL(path, self.registration.scope).href);
 self.addEventListener("install", event => event.waitUntil((async () => {

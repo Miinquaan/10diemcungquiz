@@ -106,6 +106,7 @@ function showPage(pageId) {
   if (menuToggle) menuToggle.setAttribute("aria-expanded", "false");
 
   if (pageId === "home") showDrafts("guestDrafts");
+  dashboardPage(pageId);
   if (pageId === "profile") renderProfile();
   if (pageId === "classes") renderClasses();
   if (pageId === "subjects") renderSubjects();
@@ -242,6 +243,7 @@ async function renderSubjects() {
     button.append(symbol, name);
     area.appendChild(button);
   });
+  homePanel();
 }
 
 function openCreate() {
@@ -803,16 +805,18 @@ function renderBiologyCreateForm() {
       <input id="biologyQuizTitle" maxlength="150" required
         placeholder="Nhập tên quiz">
 
+      <details><summary>Tùy chọn nhận diện đáp án</summary>
+        <label><input id="useStrong" type="checkbox" checked> Nhận diện lựa chọn in đậm, chữ đỏ hoặc chữ khoanh tròn Ⓐ–Ⓓ</label>
+        <label><input id="useOCR" type="checkbox"> Đọc trang PDF scan bằng OCR trên thiết bị (tải thêm bộ nhận diện, cần kiểm tra lại)</label>
+        <div id="templateChoice"></div>
+      </details>
       <label for="biologyOutlineFile">Tệp đề cương trắc nghiệm và đúng/sai</label>
       <input id="biologyOutlineFile" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
       <p class="form-help">Trong Word (.docx), có thể tô sáng (Highlight) chữ cái hoặc nội dung đáp án đúng. Chỉ tô một lựa chọn cho câu trắc nghiệm. Với câu đúng/sai, tô các ý đúng. Bảng đáp án, gạch chân và dấu * được ưu tiên hơn màu tô trong cùng câu. Với PDF có chữ, dùng công cụ chú thích gạch chân hoặc dấu *. Với Word, ảnh đi kèm từng câu được giữ lại trong quiz; ảnh EMF/WMF được chuyển sang PNG chỉ để trình duyệt hiển thị, đồng thời vẫn lưu bản gốc. Tệp .doc cũ cần được lưu lại thành .docx trước khi tải.</p>
 
       <div id="biologyScanSummary" class="scan-summary" hidden></div>
-      <label for="biologyLessonSelect">Tạo quiz cho bài</label>
-      <select id="biologyLessonSelect" disabled required>
-        <option value="">Tải đề cương để chọn bài</option>
-      </select>
-      <p id="biologyLessonHint" class="form-help">Quiz gồm toàn bộ câu trắc nghiệm và đúng/sai của bài đã chọn.</p>
+      <fieldset id="lessonPicker" hidden></fieldset>
+      <p id="biologyLessonHint" class="form-help">Chọn một hoặc nhiều bài. Chỉ các câu có đủ nội dung và đáp án được đưa vào quiz.</p>
       <div id="lessonExplanations"></div>
 
       <label for="biologyQuizVisibility">Chia sẻ</label>
@@ -835,8 +839,8 @@ function renderBiologyCreateForm() {
   document.getElementById("biologyOutlineFile")
     .addEventListener("change", readBiologyOutlineFile);
   document.getElementById("openTheoryGenerator").addEventListener("click", renderTheoryCreateForm);
-  document.getElementById("biologyLessonSelect")
-    .addEventListener("change", selectBiologyLesson);
+  byId("lessonPicker").onchange = selectBiologyLesson;
+  setupOutlinePreferences();
   document.getElementById("biologyQuizForm")
     .addEventListener("submit", saveNewQuiz);
   document.getElementById("previewBiologyBtn")
@@ -858,7 +862,8 @@ function wordHighlight(properties, ns) {
 function markedParagraph(paragraph, styles = new Map()) {
   const namespace =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-  const runs = Array.from(paragraph.getElementsByTagNameNS(namespace, "r"))
+  const runs = Array.from(paragraph.getElementsByTagName("*"))
+    .filter(n => (n.namespaceURI===namespace && n.localName==="r") || n.localName==="oMath")
     .filter(run => {
       let parent = run.parentNode;
       while (parent && parent !== paragraph) {
@@ -868,7 +873,8 @@ function markedParagraph(paragraph, styles = new Map()) {
       return true;
     });
   return runs.map((run, index) => {
-    const text = Array.from(run.childNodes).map(node => {
+    if (run.localName==="oMath") return mathText(run);
+    let text = Array.from(run.childNodes).map(node => {
       if (node.localName === "t") return node.textContent;
       return ["tab", "br", "cr"].includes(node.localName) ? " " : "";
     }).join("");
@@ -885,10 +891,20 @@ function markedParagraph(paragraph, styles = new Map()) {
     const properties = directChildren(run, "rPr")[0];
     const style = properties && directChildren(properties, "rStyle")[0]?.getAttributeNS(namespace, "val");
     const format = styles.get(style);
+    const align = directChildren(properties || run,"vertAlign")[0]?.getAttributeNS(namespace,"val");
+    if (align === "superscript" || align === "subscript") text = scriptText(text,align === "superscript");
     const underlined = wordUnderline(properties, namespace) ?? format?.underline;
     if (underlined && text.trim()) return "[[U]]" + text + "[[/U]]";
     const highlighted = wordHighlight(properties, namespace) ?? format?.highlight;
-    return highlighted && text.trim() ? "[[H]]" + text + "[[/H]]" : text;
+    if (highlighted && text.trim()) return "[[H]]" + text + "[[/H]]";
+    if (styles.strong && text.trim()) {
+      const styleMark = wordEmphasis(properties,namespace);
+      const color = styleMark.color ?? format?.color;
+      if (color && (/^(?:FF0000|C00000|CC0000|ED1C24)$/i.test(color) || color === styles.extraColor))
+        return "[[R]]" + text + "[[/R]]";
+      if (styleMark.bold ?? format?.bold) return "[[B]]" + text + "[[/B]]";
+    }
+    return text;
   }).join("").replace(/\s+/g, " ").trim();
 }
 
@@ -923,7 +939,7 @@ function paragraphImageIds(paragraph) {
 }
 
 function withoutMarks(text) {
-  return text.replace(/\[\[\/?[UH]\]\]/g, "").replace(/\s+/g, " ").trim();
+  return text.replace(/\[\[\/?[UHBR]\]\]/g, "").replace(/\s+/g, " ").trim();
 }
 
 function lessonTitle(text) {
@@ -942,8 +958,9 @@ function questionTypeFromHeading(text) {
 function splitInlineQuestions(paragraph) {
   const marked = typeof paragraph === "string" ? paragraph : paragraph.marked;
   const imageIds = typeof paragraph === "string" ? [] : paragraph.imageIds;
-  const starts = [...marked.matchAll(/\bCâu\s*\d+\s*[.):]/gi)]
-    .map(match => match.index).filter(index => index > 0);
+  // Word may format "Câu", the number and the period in separate runs.
+  const starts = [...marked.matchAll(/\bCâu(?:\s|\[\[\/?[UHBR]\]\])*\d+(?:\s|\[\[\/?[UHBR]\]\])*[.):]/gi)]
+    .map(match => match.index).filter(index => withoutMarks(marked.slice(0,index)).length > 0);
   if (!starts.length) return [paragraph];
   const boundaries = [0, ...starts, marked.length];
   return boundaries.slice(0, -1).map((start, index) => ({
@@ -954,13 +971,26 @@ function splitInlineQuestions(paragraph) {
   }));
 }
 
-function parseBiologyBlocks(paragraphs) {
+function parseBiologyBlocks(paragraphs, strong=true) {
+  paragraphs = normalizeOutline(paragraphs,strong);
   const skipped = [];
+  let position = 0;
   const plain = paragraph => withoutMarks(typeof paragraph === "string" ? paragraph : paragraph.marked);
   const keyIndex = paragraphs.findIndex(p => /^(?:bang\s+)?dap an(?:\s+(?:va giai thich|tham khao|trac nghiem))?\s*[:.]?$/i.test(normalizeHeader(plain(p))));
   const choices = new Map();
   const assertions = new Map();
   if (keyIndex >= 0) {
+    // A new lesson after a key has its own numbering and answer table.
+    const nextLesson = paragraphs.findIndex((p,i)=>i>keyIndex && lessonTitle(plain(p)));
+    if (nextLesson > 0 && paragraphs.slice(nextLesson).some(p=>/^Câu\s*\d+[.):]\s*.{6,}/i.test(plain(p)))) {
+      const first = parseBiologyBlocks(paragraphs.slice(0,nextLesson),strong);
+      const rest = parseBiologyBlocks(paragraphs.slice(nextLesson),strong);
+      const offset = first.reduce((sum,l)=>sum+l.questions.length,first.skipped.length);
+      for (const q of [...rest.skipped,...rest.flatMap(l=>l.questions)]) q.sourceOrder+=offset;
+      first.push(...rest);
+      first.skipped.push(...rest.skipped);
+      return first;
+    }
     let secondPart = false;
     let number = "";
     for (const paragraph of paragraphs.slice(keyIndex + 1)) {
@@ -970,7 +1000,10 @@ function parseBiologyBlocks(paragraphs) {
         const question = line.match(/^cau\s*(\d+)\s*[:.]?$/);
         if (question) number = question[1];
         const answer = line.match(/^([a-d])[.)]\s*(dung|sai)\b/);
-        if (number && answer) assertions.set(number + answer[1], answer[2] === "dung");
+        if (number && answer) {
+          const key = number + answer[1], value = answer[2] === "dung";
+          assertions.set(key,assertions.has(key) && assertions.get(key)!==value ? null : value);
+        }
       } else if (/^(?:cau\s*)?\d+\s*[.):–-]?\s*[a-d]\b/.test(line)) {
         for (const match of line.matchAll(/(?:cau\s*)?(\d+)\s*[.):–-]?\s*([a-d])\b/g)) {
           const key = match[2].toUpperCase();
@@ -987,20 +1020,25 @@ function parseBiologyBlocks(paragraphs) {
 
   const finish = () => {
     if (!block || !lesson || !type) return;
-    const warn = () => skipped.push(lesson + " · " + withoutMarks(block.marked).slice(0, 100));
+    const sourceOrder = position++;
+    const warn = () => skipped.push({lesson, sourceOrder, raw:withoutMarks(block.marked),
+      type:isTF ? "true_false" : "multiple_choice", marked:block.marked, imageIds:block.imageIds});
     const labels = block.lines.slice(1).map(line =>
       withoutMarks(line).match(/^\*?([a-d])[.):]/)?.[1]).filter(Boolean).join("");
     const isTF = labels === "abcd" || type === "true_false";
+    if (isTF ? [..."abcd"].some(k=>assertions.get(block.number+k)===null) : choices.get(block.number)===null) return warn();
     const question = isTF ? parseBiologyTrueFalse(block.lines)
       : parseBiologyChoice(block.marked, choices.get(block.number));
     if (!question) return warn();
     if (question) {
+      if (question.type === "true_false" && !assertions.size && !question.options.some(o=>o.correct)) return warn();
       if (question.type === "true_false" && assertions.size) {
         if (!question.options.every(option => assertions.has(block.number + option.key))) return warn();
         question.options.forEach(option => { option.correct = assertions.get(block.number + option.key); });
         question.correct_answers = question.options.map(option => String(option.correct));
       }
       question.lesson = lesson;
+      question.sourceOrder = sourceOrder;
       question.imageIds = [...new Set(block.imageIds || [])];
       if (!lessons.has(lesson)) lessons.set(lesson, []);
       lessons.get(lesson).push(question);
@@ -1060,21 +1098,17 @@ function parseBiologyBlocks(paragraphs) {
 
 function markedTextState(marked) {
   let plain = "";
-  const underlined = [];
-  const highlighted = [];
+  const marks = {U:[], H:[], B:[], R:[]};
   let active = "";
-  for (const token of marked.split(/(\[\[\/?[UH]\]\])/)) {
-    if (/^\[\[\/?[UH]\]\]$/.test(token)) {
+  for (const token of marked.split(/(\[\[\/?[UHBR]\]\])/)) {
+    if (/^\[\[\/?[UHBR]\]\]$/.test(token)) {
       active = token.startsWith("[[/") ? "" : token[2];
       continue;
     }
+    for (let i=0; active && i<token.length; i++) if (/\S/.test(token[i])) marks[active][plain.length+i]=true;
     plain += token;
-    for (let i = 0; i < token.length; i++) {
-      underlined.push(active === "U" && /\S/.test(token[i]));
-      highlighted.push(active === "H" && /\S/.test(token[i]));
-    }
   }
-  return { plain, underlined, highlighted };
+  return {plain,underlined:marks.U,highlighted:marks.H,bold:marks.B,red:marks.R};
 }
 
 // A highlight can also be a study note. Prefer existing marks for the whole question.
@@ -1083,7 +1117,7 @@ function applyWordHighlights(options, highlights) {
   for (const option of options) option.correct = highlights.has(option.key);
 }
 
-function parseBiologyChoice(marked, answerKey) {
+function parseBiologyChoice(marked, answerKey, repair=false) {
   const state = markedTextState(marked);
   const clean = state.plain.replace(/С(?=\s*[.):])/g, "C");
   const candidates = [...clean.matchAll(/()(\*?)([A-D])[ \t]*[.):]/g)];
@@ -1104,7 +1138,7 @@ function parseBiologyChoice(marked, answerKey) {
   const first = labelOffset(matches[0]);
   const prompt = clean.slice(0, first)
     .replace(/^(?:Câu\s*)?\d+\s*[.):]?\s*/i, "").trim();
-  const highlights = new Set();
+  const highlights = new Set(), bold = new Set(), red = new Set();
   const options = matches.slice(0, 4).map((match, index) => {
     const start = labelOffset(match);
     const end = index < 3
@@ -1114,13 +1148,17 @@ function parseBiologyChoice(marked, answerKey) {
     const text = clean.slice(start, end)
       .replace(/^\*?[A-D]\s*[.):]\s*/i, "").trim();
     if (state.highlighted.slice(start, end).some(Boolean)) highlights.add(key);
+    if (state.red.slice(start, end).some(Boolean)) red.add(key);
+    if (state.bold.slice(start, end).some(Boolean)) bold.add(key);
     const hasUnderline = state.underlined.slice(start, end).some(Boolean);
     if (answerKey) return { key, text, correct: key === answerKey };
     return { key, text: text.replace(/^\*\s*|\s*\*$/g, ""), correct: hasUnderline || Boolean(match[2]) || /^\*|\*$/.test(text) };
   });
   applyWordHighlights(options, highlights);
+  if (!highlights.size) applyWordHighlights(options, red.size ? red : bold);
   options.sort((a, b) => a.key.localeCompare(b.key));
   const correct = options.filter(option => option.correct).map(option => option.key);
+  if (repair && correct.length !== 1) return {type:"multiple_choice",prompt,options,correct_answers:[]};
   return prompt && options.every(option => option.text) && correct.length === 1
     ? { type: "multiple_choice", prompt, options, correct_answers: correct }
     : null;
@@ -1149,6 +1187,16 @@ function parseBiologyTrueFalse(lines) {
   });
 
   applyWordHighlights(assertions, highlights);
+  if (!highlights.size) {
+    const red = new Set(), bold = new Set();
+    for (const line of lines.slice(1)) {
+      const key = withoutMarks(line).match(/^([a-d])[.):]/i)?.[1]?.toLowerCase();
+      if (key && line.includes("[[R]]")) red.add(key);
+      if (key && line.includes("[[B]]")) bold.add(key);
+    }
+    const choices = red.size ? red : bold;
+    if (choices.size < 4) applyWordHighlights(assertions, choices);
+  }
   return first && assertions.map(item => item.key).join("") === "abcd"
     ? {
       type: "true_false",
@@ -1170,6 +1218,8 @@ async function parseBiologyDocx(file) {
   const namespace =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
   const styles = new Map();
+  styles.strong = byId("useStrong")?.checked ?? true;
+  styles.extraColor = byId("templateColor")?.value;
   const styleFile = zip.file("word/styles.xml");
   if (styleFile) {
     const doc = new DOMParser().parseFromString(await styleFile.async("text"), "application/xml");
@@ -1177,7 +1227,7 @@ async function parseBiologyDocx(file) {
       const properties = directChildren(style, "rPr")[0];
       styles.set(style.getAttributeNS(namespace, "styleId"), {
         underline: wordUnderline(properties, namespace),
-        highlight: wordHighlight(properties, namespace)
+        highlight: wordHighlight(properties, namespace), ...wordEmphasis(properties,namespace)
       });
     }
   }
@@ -1203,8 +1253,10 @@ async function parseBiologyDocx(file) {
       }
     }
   }
+  const tableKeys = wordAnswerTables(xml,namespace);
   const paragraphs = Array.from(xml.getElementsByTagNameNS(namespace, "p"))
     .map(paragraph => {
+      if (tableKeys.has(paragraph)) return {marked:tableKeys.get(paragraph),imageIds:[]};
       let marked = markedParagraph(paragraph, styles);
       const list = child(child(paragraph, "pPr"), "numPr");
       const key = attr(child(list, "numId")) + ":" + (attr(child(list, "ilvl")) || "0");
@@ -1216,7 +1268,8 @@ async function parseBiologyDocx(file) {
       return { marked, imageIds: paragraphImageIds(paragraph) };
     })
     .filter(paragraph => paragraph.marked || paragraph.imageIds.length);
-  const lessons = parseBiologyBlocks(paragraphs);
+  const lessons = parseBiologyBlocks(paragraphs, styles.strong);
+  lessons.detected = detectOutline(file.name,paragraphs);
   await attachDocxImages(zip, lessons);
   return lessons;
 }
@@ -1273,8 +1326,8 @@ async function attachDocxImages(zip, lessons) {
   const targets = new Map(Array.from(rels.getElementsByTagName("Relationship"))
     .filter(item => /\/image$/.test(item.getAttribute("Type") || ""))
     .map(item => [item.getAttribute("Id"), item.getAttribute("Target")]));
-  const ids = [...new Set(lessons.flatMap(item => item.questions)
-    .flatMap(question => question.imageIds || []))];
+  const all = lessons.flatMap(item => item.questions).concat(lessons.skipped || []);
+  const ids = [...new Set(all.flatMap(question => question.imageIds || []))];
   const imagesById = new Map();
   await Promise.all(ids.map(async id => {
     const target = targets.get(id);
@@ -1288,11 +1341,11 @@ async function attachDocxImages(zip, lessons) {
     const typedBlob = new Blob([blob], { type: imageMimeType(name) });
     imagesById.set(id, await makeBiologyImage(typedBlob, name));
   }));
-  lessons.forEach(item => item.questions.forEach(question => {
+  all.forEach(question => {
     question.images = (question.imageIds || [])
       .map(id => imagesById.get(id)).filter(Boolean);
     delete question.imageIds;
-  }));
+  });
 }
 
 async function parseBiologyPdf(file) {
@@ -1304,21 +1357,28 @@ async function parseBiologyPdf(file) {
   for (let number = 1; number <= pdf.numPages; number++) {
     const page = await pdf.getPage(number);
     const content = await page.getTextContent();
+    if (!content.items.some(item=>item.str?.trim()) && byId("useOCR")?.checked) {
+      byId("biologySaveMessage").textContent = "Đang nhận diện trang " + number + "/" + pdf.numPages;
+      paragraphs.push(...await recognizeScan(page));
+      continue;
+    }
     const regions = [];
     for (const annotation of await page.getAnnotations()) {
-      if (annotation.subtype !== "Underline") continue;
+      if (!["Underline","Highlight"].includes(annotation.subtype)) continue;
+      const kind = annotation.subtype === "Highlight" ? "H" : "U";
       const points = annotation.quadPoints;
       if (!points?.length) {
-        if (annotation.rect) regions.push(annotation.rect);
+        if (annotation.rect) regions.push([...annotation.rect,kind]);
         continue;
       }
       const coords = typeof points[0] === "number" ? Array.from(points)
         : points.flat().flatMap(point => [point.x, point.y]);
       for (let i = 0; i + 7 < coords.length; i += 8) {
         const [a,b,c,d,e,f,g,h] = coords.slice(i, i + 8);
-        regions.push([Math.min(a,c,e,g), Math.min(b,d,f,h), Math.max(a,c,e,g), Math.max(b,d,f,h)]);
+        regions.push([Math.min(a,c,e,g), Math.min(b,d,f,h), Math.max(a,c,e,g), Math.max(b,d,f,h),kind]);
       }
     }
+    regions.sort((a,b)=>b[4].localeCompare(a[4]));
     const lines = new Map();
     content.items.filter(item => item.str).forEach(item => {
       const y = Math.round(item.transform[5]);
@@ -1334,96 +1394,19 @@ async function parseBiologyPdf(file) {
             const y = item.transform[5] + item.height * 0.35;
             return item.str.split("").map((char, i) => {
               const x = item.transform[4] + item.width * (i + 0.5) / item.str.length;
-              const marked = regions.some(([left, bottom, right, top]) =>
-                x >= left && x <= right && y >= bottom && y <= top);
-              return marked && char.trim() ? `[[U]]${char}[[/U]]` : char;
-            }).join("").replaceAll("[[/U]][[U]]", "");
+              const mark = regions.find(([left, bottom, right, top]) =>
+                x >= left && x <= right && y >= bottom && y <= top)?.[4];
+              return mark && char.trim() ? `[[${mark}]]${char}[[/${mark}]]` : char;
+            }).join("").replaceAll("[[/U]][[U]]", "").replaceAll("[[/H]][[H]]", "");
           }).join(" ").replace(/\s+/g, " ").trim());
       });
   }
-  return parseBiologyBlocks(paragraphs);
+  const lessons = parseBiologyBlocks(paragraphs,byId("useStrong")?.checked ?? true);
+  lessons.detected = detectOutline(file.name,paragraphs);
+  return lessons;
 }
 
-async function readBiologyOutlineFile(event) {
-  const message = document.getElementById("biologySaveMessage");
-  const summary = document.getElementById("biologyScanSummary");
-  const select = document.getElementById("biologyLessonSelect");
-  const preview = document.getElementById("previewBiologyBtn");
-  const save = document.getElementById("saveBiologyBtn");
-  const file = event.target.files?.[0];
-  scannedBiologyLessons = [];
-  selectedBiologyLesson = null;
-  select.disabled = true;
-  preview.disabled = true;
-  save.disabled = true;
-  summary.hidden = true;
-  if (!file) return;
-  if (/\.doc$/i.test(file.name)) {
-    message.textContent = "Hãy lưu tệp .doc thành .docx trước khi tải.";
-    return;
-  }
-  if (!/\.(docx|pdf)$/i.test(file.name)) {
-    message.textContent = "Chỉ nhận tệp .docx hoặc .pdf.";
-    return;
-  }
-  message.textContent = "Đang quét đề cương...";
-  try {
-    scannedBiologyLessons = /\.pdf$/i.test(file.name)
-      ? await parseBiologyPdf(file)
-      : await parseBiologyDocx(file);
-    const skipped = scannedBiologyLessons.skipped || [];
-    summary.replaceChildren();
-    if (skipped.length) {
-      const details = document.createElement("details");
-      const label = document.createElement("summary");
-      label.textContent = "Bỏ qua " + skipped.length + " câu. Kiểm tra lựa chọn bị thiếu hoặc có nhiều đáp án được đánh dấu.";
-      details.append(label);
-      for (const item of skipped) {
-        const row = document.createElement("p");
-        row.textContent = item;
-        details.append(row);
-      }
-      summary.append(details);
-      summary.hidden = false;
-    }
-    if (!scannedBiologyLessons.length) throw new Error("Không tìm thấy câu hỏi có đáp án. Hãy tô sáng hoặc gạch chân đáp án đúng trong Word hoặc đánh dấu bằng dấu * trước đáp án.");
-    select.replaceChildren(new Option("Chọn bài", ""));
-    scannedBiologyLessons.forEach(item => {
-      const multiple = item.questions.filter(q => q.type === "multiple_choice").length;
-      const tf = item.questions.filter(q => q.type === "true_false").length;
-      select.add(new Option(`${item.title} — ${multiple} trắc nghiệm, ${tf} đúng/sai`, item.title));
-    });
-    select.disabled = false;
-    summary.prepend(`Đã quét ${scannedBiologyLessons.length} bài. Chọn một bài để tạo quiz toàn bộ câu hỏi.`);
-    summary.hidden = false;
-    message.textContent = "";
-  } catch (error) {
-    message.textContent = error.message;
-  }
-}
-
-function selectBiologyLesson(event) {
-  selectedBiologyLesson = scannedBiologyLessons
-    .find(item => item.title === event.target.value) || null;
-  const enabled = Boolean(selectedBiologyLesson?.questions.length);
-  const fields = byId("lessonExplanations");
-  fields.replaceChildren();
-  if (enabled && studySchema) {
-    const details = document.createElement("details");
-    details.append(element("summary", "Bổ sung chủ đề và lời giải từng câu"));
-    selectedBiologyLesson.questions.forEach((q, i) => {
-      details.append(element("strong", (i + 1) + ". " + q.prompt));
-      addLearningFields(details, q, selectedBiologyLesson.title);
-    });
-    fields.append(details);
-  }
-  document.getElementById("previewBiologyBtn").disabled = !enabled;
-  document.getElementById("saveBiologyBtn").disabled = !enabled;
-  if (enabled && !document.getElementById("biologyQuizTitle").value.trim()) {
-    document.getElementById("biologyQuizTitle").value =
-      `${selectedBiologyLesson.title} - ${subjectName()} ${selectedGrade}`;
-  }
-}
+// File scanning and lesson selection live in outline.js.
 
 async function uploadBiologyQuestionImages(quizId, question, questionIndex) {
   const images = question.images || [];
@@ -1967,6 +1950,12 @@ function makeQuestions(words, quiz) {
   const chosen = shuffle(available)
     .slice(0, Math.min(quiz.question_count, available.length));
 
+  const pools = {};
+  for (const field of ["english","vietnamese"]) {
+    const values = [...new Set(available.map(word=>word[field]))];
+    pools[field] = new Map(values.map((v,i)=>[v,i]));
+    pools[field].valuesList = values;
+  }
   return chosen.map((word, index) => {
     let type = types[index % types.length];
     let prompt;
@@ -1983,7 +1972,7 @@ function makeQuestions(words, quiz) {
           "_____" +
           word.example.slice(position + word.english.length);
         answer = word.english;
-        pool = available.map(item => item.english);
+        pool = pools.english;
       } else {
         type = "en_vi";
       }
@@ -1992,16 +1981,29 @@ function makeQuestions(words, quiz) {
     if (type === "en_vi") {
       prompt = word.english;
       answer = word.vietnamese;
-      pool = available.map(item => item.vietnamese);
+      pool = pools.vietnamese;
     } else if (type === "vi_en") {
       prompt = word.vietnamese;
       answer = word.english;
-      pool = available.map(item => item.english);
+      pool = pools.english;
     }
 
-    const distractors = shuffle([
-      ...new Set(pool.filter(item => item !== answer))
-    ]).slice(0, 3);
+    const distractors = [];
+    const values = pool.valuesList;
+    if (values.length >= 4) {
+      // Partial shuffle with the answer excluded. Only three swaps per word.
+      const end = values.length - 1;
+      const indexOfAnswer = pool.get(answer);
+      const swaps = [[indexOfAnswer,end]];
+      [values[end],values[indexOfAnswer]] = [values[indexOfAnswer],values[end]];
+      for (let i=0;i<3;i++) {
+        const j = i + Math.floor(Math.random() * (end - i));
+        swaps.push([i,j]);
+        [values[i],values[j]] = [values[j],values[i]];
+        distractors.push(values[i]);
+      }
+      for (const [i,j] of swaps.reverse()) [values[i],values[j]] = [values[j],values[i]];
+    }
 
     if (distractors.length < 3) {
       throw new Error("Không đủ đáp án khác nhau để tạo câu hỏi.");
