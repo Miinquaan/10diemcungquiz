@@ -67,7 +67,30 @@ function draftKey(id, assignment, exam) {
   return draftPrefix() + id + ":" + (assignment?.id || "solo") + ":" + exam;
 }
 
+function shuffleQuizQuestions(questions) {
+  const first = [];
+  const last = [];
+  for (const question of questions) {
+    if (question.type !== "true_false") {
+      first.push(question);
+      continue;
+    }
+    // Grade by position, but keep the displayed keys in a, b, c, d order.
+    const order = shuffle(question.options.map((_, i) => i));
+    const options = order.map((from, i) => ({
+      ...question.options[from], key: String.fromCharCode(97 + i)
+    }));
+    const answer = order.map(from => question.answer[from]);
+    const copy = { ...question, options, answer };
+    if (question.correct_answers) copy.correct_answers = answer;
+    last.push(copy);
+  }
+  return [...shuffle(first), ...shuffle(last)];
+}
+
 function beginQuiz(exam = false, draft = null) {
+  // A draft's responses and flags refer to its saved question and option order.
+  if (!draft) activeQuestions = shuffleQuizQuestions(activeQuestions);
   if (previewMode) activeAssignment = null;
   examMode = exam;
   currentDraftKey = previewMode ? "" : draftKey(activeQuiz.id, activeAssignment, exam);
