@@ -21,7 +21,20 @@ function dashboardPage(page) {
     ["profile","teacher","myQuizzes","quizAdmin","aiAdmin","teacherAdmin"].includes(page) ? "profile" :
     page === "library" ? "subjects" : page;
   for (const button of tabs.children) button.setAttribute("aria-current", button.dataset.to === active ? "page" : "false");
-  if (page === "quizAdmin") adminList();
+  if (page === "quizAdmin") adminList(0, pendingAdminQuiz);
+  pendingAdminQuiz = null;
+}
+
+let pendingAdminQuiz = null;
+function appendAdminEdit(area, quiz) {
+  if (!isQuizAdmin || !currentUser) return;
+  area.append(makeButton("Chỉnh sửa quiz", () => {
+    if (!isQuizAdmin || !currentUser) return;
+    pendingAdminQuiz = quiz.id;
+    byId("adminSearch").reset();
+    showPage("quizAdmin");
+    byId("quizAdmin").scrollIntoView();
+  }));
 }
 
 function mobileAccount() {
@@ -77,6 +90,7 @@ async function homePanel() {
         card.className = "quiz-card";
         card.append(element("h3",q.title),element("p",(SUBJECTS.find(s=>s.id===q.subject)?.name || q.subject) + " · " + q.question_count + " câu"),
           testingLibrary ? makeButton("Kiểm tra",()=>examIntro(q.id,q.title,null,q.question_count)) : makeButton("Ôn tập",()=>startQuiz(q.id)));
+        appendAdminEdit(card,q);
         appendQuizLink(card,q.id,q.share_scope);
         results.append(card);
       }
@@ -203,16 +217,18 @@ async function adminItems(quiz,area,offset=0) {
   pages(area,offset,data.length,n=>adminItems(quiz,area,n));
 }
 
-async function adminList(offset=0) {
+async function adminList(offset=0, quizId=null) {
   const version = ++adminVersion;
   const area=byId("adminList");
   if (!currentUser || !isQuizAdmin) {area.textContent="Chỉ quản trị viên có quyền truy cập.";return;}
   area.textContent="Đang tải…";
-  const {data,error}=await db.rpc("admin_quiz_catalog",{p_search:byId("adminSearch").querySelector("input").value.trim(),p_offset:offset});
+  const search=quizId ? "id:"+quizId : byId("adminSearch").querySelector("input").value.trim();
+  const {data,error}=await db.rpc("admin_quiz_catalog",{p_search:search,p_offset:offset});
   if (version!==adminVersion || !isQuizAdmin) return;
   area.replaceChildren();
   if (error) {area.textContent=adminError(error);return;}
   if (!data.length) area.textContent="Không tìm thấy quiz đã xuất bản.";
+  if (quizId) area.append(makeButton("Xem tất cả quiz",()=>adminList()));
   for(const quiz of data.slice(0,20)){
     const card=element("article","");
     card.className="quiz-card";
@@ -236,6 +252,7 @@ async function adminList(offset=0) {
     card.append(title,identity,element("p",[quiz.class_code,SUBJECTS.find(s=>s.id===quiz.subject)?.name,quiz.question_count+" câu",
       new Date(quiz.created_at).toLocaleDateString("vi-VN")].join(" · ")),open,editor);
     area.append(card);
+    if (quiz.id===quizId) open.click();
   }
   pages(area,offset,data.length,adminList);
 }

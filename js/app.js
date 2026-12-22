@@ -2809,9 +2809,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const startup = document.getElementById("startup");
   try {
     await initializeApp();
-    startup.remove();
+    startup?.remove();
   } catch (error) {
     console.error(error);
+    if (!startup) return;
     startup.classList.add("failed");
     startup.querySelector("p").textContent = "Không tải được trang. Vui lòng thử lại.";
     startup.querySelector("button").hidden = false;

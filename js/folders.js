@@ -269,6 +269,7 @@ function createQuizCard(quiz, folders, folder) {
     ? makeButton("Kiểm tra", () => examIntro(quiz.id, quiz.title, null, quiz.question_count))
     : makeButton("Ôn tập", () => startQuiz(quiz.id)));
   if (quiz.visibility === "public" && quiz.status === "published") {
+    appendAdminEdit(actions, quiz);
     appendQuizLink(actions, quiz.id, quiz.share_scope);
   }
   if (folders.length) actions.append(placementPicker(quiz, folders, folder?.id || ""));

@@ -5,20 +5,21 @@
   <meta name="viewport" content="width=device-width, interactive-widget=resizes-content, initial-scale=1">
   <title>Quiz học tập</title>
   <style>
-    /* Keep the navigation and guest page out of the first paint and tab order. */
-    #startup ~ * { display: none !important; }
+    /* An older cached app.js may show a page without removing the loader. */
+    body:not(:has(main .page:not([hidden]))) #startup ~ * { display: none !important; }
+    body:has(main .page:not([hidden])) #startup { display: none !important; }
   </style>
-  <link rel="stylesheet" href="css/style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <link rel="stylesheet" href="css/style.css?v=3">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" async></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" async></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-  <script src="js/app.js" defer></script>
+  <script src="js/app.js?v=3" defer></script>
   <script src="js/study.js" defer></script>
-  <script src="js/folders.js" defer></script>
+  <script src="js/folders.js?v=3" defer></script>
   <script src="js/session.js" defer></script>
   <link rel="stylesheet" href="css/exam.css">
   <link rel="stylesheet" href="css/dashboard.css">
-  <script src="js/dashboard.js" defer></script>
+  <script src="js/dashboard.js?v=3" defer></script>
   <script src="js/outline.js" defer></script>
 </head>
 <body>

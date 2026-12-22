@@ -19,7 +19,8 @@ begin
            q.created_at,q.owner_id,p.display_name,p.class_name,q.xmin::text as version
     from public.quizzes q left join public.profiles p on p.id=q.owner_id
     where q.visibility='public' and q.status='published'
-      and concat_ws(' ',q.title,q.class_code,p.display_name,p.class_name,q.owner_id::text) ilike '%'||left(trim(p_search),120)||'%'
+      and case when left(p_search,3)='id:' then q.id::text=substr(p_search,4)
+        else concat_ws(' ',q.title,q.class_code,p.display_name,p.class_name,q.owner_id::text) ilike '%'||left(trim(p_search),120)||'%' end
     order by q.created_at desc,q.id limit 21 offset greatest(0,p_offset)
   ) r),'[]'::jsonb);
 end $$;
@@ -141,4 +142,5 @@ begin
 end $$;
 revoke all on function public.quiz_marker_templates(text,text) from public,anon;
 grant execute on function public.quiz_marker_templates(text,text) to authenticated;
+notify pgrst, 'reload schema';
 commit;
